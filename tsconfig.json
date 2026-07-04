@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES2017",
+    "module": "none",
+    "strict": true,
+    "lib": ["ES2017", "DOM"],
+    "declaration": true,
+    "skipLibCheck": true,
+    "ignoreDeprecations": "6.0"
+  },
+  "files": ["widget/widgetAssets/js/ztpGraph.ts"]
+}
