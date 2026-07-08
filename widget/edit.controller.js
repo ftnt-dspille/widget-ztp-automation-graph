@@ -9,16 +9,22 @@
 (function () {
   angular
     .module("cybersponse")
-    .controller("editZtpAutomationGraph104DevCtrl", editZtpAutomationGraph104DevCtrl);
+    .controller("editZtpAutomationGraph1028DevCtrl", editZtpAutomationGraph1028DevCtrl);
 
-  editZtpAutomationGraph104DevCtrl.$inject = ["$scope", "$uibModalInstance"];
+  // MUST inject `config` — the host passes the SAVED widget config in as this
+  // dependency, NOT via $scope inheritance. Reading `$scope.config` here instead
+  // (a) shows stale defaults every time the editor reopens and (b) closes the
+  // modal with a fresh object, so the user's saved choices never round-trip.
+  // Bind the injected object with angular.extend(defaults, config) so defaults
+  // fill only the gaps and existing values survive. (lint: edit-config-inject)
+  editZtpAutomationGraph1028DevCtrl.$inject = ["$scope", "$uibModalInstance", "config"];
 
-  function editZtpAutomationGraph104DevCtrl($scope, $uibModalInstance) {
-    // `$scope.config` is bound to the widget config the view will receive.
-    $scope.config = $scope.config || {};
-    if ($scope.config.title === undefined) $scope.config.title = "ZTP Automation Step Graph";
-    if ($scope.config.pollSeconds === undefined) $scope.config.pollSeconds = 6;
-    if ($scope.config.openInNewTab === undefined) $scope.config.openInNewTab = true;
+  function editZtpAutomationGraph1028DevCtrl($scope, $uibModalInstance, config) {
+    // Defaults fill only missing keys; saved values (incl. orientation/graphHeight) win.
+    $scope.config = angular.extend(
+      {}, { title: "ZTP Automation Step Graph", pollSeconds: 6, openInNewTab: true,
+            orientation: "LR", graphHeight: 380, align: "center" },
+      config || {});
 
     // Modal contract — without these, Save/Cancel won't close the SOAR modal.
     $scope.save = function () {

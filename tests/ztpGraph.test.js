@@ -180,6 +180,15 @@ describe("ztpGraph.toElements", () => {
     expect(zg.toElements(steps, { mode: "queued" }).nodes[0].grabbable).toBe(true);
     expect(zg.toElements(steps, { mode: "running" }).nodes[0].grabbable).toBe(false);
   });
+  test("node label is the step name prefixed by the step number", () => {
+    const g = zg.toElements(steps, { mode: "running" });
+    expect(g.nodes[0].data.label).toBe("1. one");
+    expect(g.nodes[1].data.label).toBe("2. two");
+  });
+  test("label falls back to 'Step N' when the step has no name", () => {
+    const g = zg.toElements([step({ uuid: "x", stepNumber: 3, name: "" })], { mode: "running" });
+    expect(g.nodes[0].data.label).toBe("Step 3");
+  });
 });
 
 describe("ztpGraph.deepLinkUrl + errorMessage", () => {

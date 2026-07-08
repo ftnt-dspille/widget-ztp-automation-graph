@@ -4,7 +4,7 @@
    Copyright end */
 // @ts-check
 // VIEW controller. Harness/SOAR resolves the name as `<name><ver>DevCtrl`
-// (ztpAutomationGraph104DevCtrl); `widget bump` rewrites that suffix — never
+// (ztpAutomationGraph1028DevCtrl); `widget bump` rewrites that suffix — never
 // hand-edit it. See KNOWLEDGEBASE.md + plans/sorted-foraging-clarke.md.
 //
 // Mapping rules + the data model live in the typed module widgetAssets/js/
@@ -18,9 +18,9 @@
   "use strict";
   angular
     .module("cybersponse")
-    .controller("ztpAutomationGraph104DevCtrl", ztpAutomationGraph104DevCtrl);
+    .controller("ztpAutomationGraph1028DevCtrl", ztpAutomationGraph1028DevCtrl);
 
-  ztpAutomationGraph104DevCtrl.$inject = [
+  ztpAutomationGraph1028DevCtrl.$inject = [
     "$scope", "config", "$state", "FormEntityService",
     "$http", "$window", "$timeout",
   ];
@@ -28,14 +28,21 @@
   /** @param {object} $scope @param {object} config @param {object} $state
    *  @param {object} FormEntityService @param {object} $http
    *  @param {object} $window @param {object} $timeout */
-  function ztpAutomationGraph104DevCtrl($scope, config, $state, FormEntityService,
+  function ztpAutomationGraph1028DevCtrl($scope, config, $state, FormEntityService,
                                         $http, $window, $timeout) {
     var zg = $window.ztpGraph;
     var STEP_MODULE = "ztpf_device_automation_steps";
 
     $scope.config = angular.extend(
-      {}, { title: "ZTP Automation Step Graph", pollSeconds: 6, openInNewTab: true },
+      {}, { title: "ZTP Automation Step Graph", pollSeconds: 6, openInNewTab: true,
+            orientation: "LR", graphHeight: 380, align: "center" },
       config || {});
+    // Height of the (bounded, scrollable) graph viewport. Long runs scroll inside
+    // it rather than growing the panel. Clamped to a sane range.
+    var gh = Number($scope.config.graphHeight);
+    if (!(gh > 0)) gh = 380;
+    gh = Math.max(160, Math.min(1200, gh));
+    $scope.graphHeightPx = gh + "px";
     $scope.state = "loading";   // loading|ready|empty|error
     $scope.mode = "empty";      // empty|queued|running|completed
     $scope.error = "";
@@ -49,6 +56,7 @@
     ];
 
     var cy = null;          // cytoscape instance
+    var lastLayoutSig = null; // topology signature of the last laid-out graph
     var pollTimer = null;   // setTimeout handle
     var deviceId = "";
     var deviceArtifact = null;
@@ -58,13 +66,45 @@
     function svgUri(svg) {
       return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
     }
+    // Glyphs are centered in the 0 0 24 24 viewBox and drawn WHITE, so they sit on
+    // the node's dark fill (see cytoscapeStyle) with high contrast on every status
+    // color — a white glyph directly on a yellow "Running" fill washed out. Inner
+    // detail uses the node-fill slate so it reads on the white shapes.
     var ICONS = {
-      fmg: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2" fill="#fff"/><rect x="7" y="9.5" width="10" height="1.4" fill="#333"/><rect x="7" y="13" width="10" height="1.4" fill="#333"/></svg>'),
-      playbook: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#fff" d="M6 4h6v16H6z"/><path fill="#fff" d="M13 4h5v16h-5z" opacity=".7"/><rect x="11.5" y="4" width="1" height="16" fill="#333"/></svg>'),
-      fortisoar: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#fff" d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/></svg>'),
-      ztpf: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5" fill="#fff"/><circle cx="5" cy="18" r="2.5" fill="#fff"/><circle cx="19" cy="18" r="2.5" fill="#fff"/><path stroke="#fff" stroke-width="1.5" fill="none" d="M12 7.5L5.5 16M12 7.5L18.5 16M5.5 16h13"/></svg>'),
-      generic: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="#fff"/><circle cx="12" cy="12" r="2" fill="#333"/></svg>'),
+      fmg: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" fill="#fff"/><rect x="7" y="8.4" width="10" height="1.6" rx=".8" fill="#2b3648"/><rect x="7" y="11.2" width="10" height="1.6" rx=".8" fill="#2b3648"/><rect x="7" y="14" width="7" height="1.6" rx=".8" fill="#2b3648"/></svg>'),
+      playbook: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="16" rx="2" fill="#fff"/><rect x="8.5" y="7.5" width="7" height="1.5" rx=".7" fill="#2b3648"/><rect x="8.5" y="10.5" width="7" height="1.5" rx=".7" fill="#2b3648"/><rect x="8.5" y="13.5" width="4.5" height="1.5" rx=".7" fill="#2b3648"/></svg>'),
+      fortisoar: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#fff" d="M12 3l7 2.6v5.2c0 4.6-3 8.3-7 9.9-4-1.6-7-5.3-7-9.9V5.6z"/></svg>'),
+      ztpf: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path stroke="#fff" stroke-width="1.6" fill="none" d="M12 8V5M12 8L6 16M12 8l6 8"/><circle cx="12" cy="5" r="2.4" fill="#fff"/><circle cx="6" cy="17" r="2.4" fill="#fff"/><circle cx="18" cy="17" r="2.4" fill="#fff"/></svg>'),
+      generic: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.5" fill="#fff"/></svg>'),
     };
+
+    // Detect whether the widget sits on a dark panel (SOAR 8.0 default) by walking
+    // up to the first ancestor with an opaque background and testing its luminance.
+    // Drives $scope.dark (CSS) + the cytoscape label/edge/fill colors.
+    function detectDark() {
+      try {
+        // Start at .ztp-ag's PARENT, not #ztp-cy: the canvas has its own
+        // hardcoded opaque background (#fbfcfd light / dark when already
+        // toggled), so starting there always reads the widget's own paint
+        // instead of the host panel and can never detect a dark host.
+        var root = document.querySelector(".ztp-ag");
+        var el = root ? root.parentElement : null;
+        while (el) {
+          var bg = $window.getComputedStyle(el).backgroundColor;
+          var m = bg && bg.match(/rgba?\(([^)]+)\)/);
+          if (m) {
+            var p = m[1].split(",").map(function (x) { return parseFloat(x); });
+            var a = p.length > 3 ? p[3] : 1;
+            if (a > 0.1) {
+              return (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]) < 128;
+            }
+          }
+          el = el.parentElement;
+        }
+      } catch (e) { /* default light */ }
+      return false;
+    }
+    $scope.dark = false;
 
     function getDevice() {
       try {
@@ -125,48 +165,114 @@
 
     function cytoscapeStyle(mode) {
       var queued = mode === "queued";
+      var dark = $scope.dark;
+      // The chip fill is a fixed dark slate on both themes (status reads via the
+      // colored ring, not the fill) so the WHITE icon always has contrast — a
+      // status-colored fill washed out the icon on light statuses. Labels + edges
+      // do flip with the theme so they read on the canvas.
+      var nodeFill = "#2b3648";
+      var labelColor = dark ? "#e8ebf0" : "#3a4657";
+      var labelOutline = dark ? "#171e29" : "#ffffff";
+      var edgeColor = dark ? "#5b6675" : "#b7bdc7";
       var s = [
         { selector: "node", style: {
-          "background-color": "data(color)", "background-opacity": 0.9,
+          "background-color": nodeFill,
           "background-image": function (n) { return ICONS[n.data("icon")] || ICONS.generic; },
-          "background-width": "60%", "background-height": "60%",
-          "background-fit": "contain", "background-clip": "none",
+          "background-width": "50%", "background-height": "50%",
+          "background-fit": "contain", "background-clip": "node",
           "label": "data(label)", "text-valign": "bottom", "text-halign": "center",
-          "text-margin-y": 6, "color": "#1f2933", "font-size": 12, "font-weight": 600,
-          "border-width": 2, "border-color": "#ffffff", "width": 54, "height": 54,
-          "shape": "round-rectangle", "text-outline-width": 2, "text-outline-color": "#fff",
+          "text-wrap": "wrap", "text-max-width": "120px",
+          "text-margin-y": 7, "color": labelColor, "font-size": 12, "font-weight": 600,
+          "border-width": 4, "border-color": "data(color)", "width": 52, "height": 52,
+          "shape": "round-rectangle", "text-outline-width": 3, "text-outline-color": labelOutline,
         }},
-        { selector: "node.isTerminal", style: { "border-width": 3 } },
-        { selector: "node.current", style: { "border-width": 6, "border-color": "#0a84ff" } },
+        { selector: "node.current", style: { "border-width": 5 } },
         { selector: "edge", style: {
-          "width": 2, "line-color": "#9aa0a6",
-          "target-arrow-color": "#9aa0a6", "target-arrow-shape": "triangle",
+          "width": 2, "line-color": edgeColor,
+          "target-arrow-color": edgeColor, "target-arrow-shape": "triangle",
           "arrow-scale": 1.1, "curve-style": "bezier",
         }},
       ];
       if (queued) {
-        s.push({ selector: "edge", style: { "line-color": "#c9ced6", "line-style": "dashed" }});
+        s.push({ selector: "edge", style: { "line-color": edgeColor, "line-style": "dashed" }});
         s.push({ selector: "node", style: { "cursor": "grab" }});
       }
       return s;
     }
 
+    // Normalize config.orientation to one of LR|RL|TB|BT|GRID (default LR).
+    function orientation() {
+      var o = String($scope.config.orientation || "LR").toUpperCase();
+      return (o === "RL" || o === "TB" || o === "BT" || o === "GRID") ? o : "LR";
+    }
+
     function layoutFor(els) {
-      // Prefer dagre (nice directed LR flow); fall back to the built-in
-      // breadthfirst if the cytoscape-dagre extension didn't register (e.g. it
-      // loaded before cytoscape/dagre). Register it defensively once.
+      // Prefer dagre (nice directed flow); fall back to the built-in breadthfirst
+      // if the cytoscape-dagre extension didn't register (e.g. it loaded before
+      // cytoscape/dagre). Register it defensively once.
       var C = $window.cytoscape;
       if (C && C.use && $window.cytoscapeDagre && !C._ztpDagreRegistered) {
         try { C.use($window.cytoscapeDagre); } catch (e) { /* already registered */ }
         C._ztpDagreRegistered = true;
       }
+      var orient = orientation();
+      // Zig-zag: pack steps into a compact grid (rows wrap) so a long run stays
+      // readable instead of a single long line. Order preserved via sort.
+      if (orient === "GRID") {
+        var n = els.nodes.length || 1;
+        var cols = Math.max(1, Math.ceil(Math.sqrt(n)));
+        return { name: "grid", cols: cols, condense: true, avoidOverlap: true,
+                 sort: function (a, b) { return (a.data("stepNumber") || 0) - (b.data("stepNumber") || 0); },
+                 animate: false };
+      }
       if ($window.cytoscapeDagre) {
-        return { name: "dagre", rankDir: "LR", nodeSep: 36, rankSep: 70, animate: false };
+        // dagre rankDir accepts LR|RL|TB|BT directly.
+        return { name: "dagre", rankDir: orient, nodeSep: 36, rankSep: 70, animate: false };
       }
       var rootId = els.nodes.length ? els.nodes[0].data.id : undefined;
       var opts = { name: "breadthfirst", directed: true, circle: false, spacingFactor: 1.15, animate: false };
       if (rootId) opts.roots = [rootId];
       return opts;
+    }
+
+    // Size the inner cytoscape surface to the step count + orientation so the
+    // bounded .ztp-ag__cy viewport either shrinks to fit (few steps) or scrolls
+    // (long run) instead of running off-screen or shrinking nodes to dots.
+    // Horizontal flows grow in width; vertical flows grow in height; grid both.
+    function sizeGraph(nodeCount) {
+      var inner = document.getElementById("ztp-cy");
+      var box = inner && inner.parentElement; // .ztp-ag__cy viewport
+      if (!inner || !box) return;
+      var orient = orientation();
+      var n = Math.max(1, nodeCount || 0);
+      var viewH = box.clientHeight || 380;
+      var PER_H = 175, PER_V = 120, PAD = 70;
+      // The box uses border-box sizing, so its inner content area is (width - 2*border).
+      // Make the box a few px WIDER than the inner surface so an exact-fit graph
+      // doesn't trip a phantom scrollbar; a genuinely-too-wide run still clamps to
+      // 100% and scrolls.
+      var SLACK = 4;
+      if (orient === "GRID") {
+        var cols = Math.max(1, Math.ceil(Math.sqrt(n)));
+        var rows = Math.ceil(n / cols);
+        var cw = cols * PER_H + PAD;
+        inner.style.width = cw + "px";
+        inner.style.height = Math.max(viewH, rows * PER_V + PAD) + "px";
+        box.style.width = "min(" + (cw + SLACK) + "px, 100%)";
+      } else if (orient === "TB" || orient === "BT") {
+        // Single column — keep the box narrow (don't span the panel); the run
+        // grows downward and scrolls.
+        var vw = 240;
+        inner.style.width = vw + "px";
+        inner.style.height = Math.max(viewH, n * PER_V + PAD) + "px";
+        box.style.width = "min(" + (vw + SLACK) + "px, 100%)";
+      } else { // LR | RL
+        var w = n * PER_H + PAD;
+        inner.style.width = w + "px";
+        inner.style.height = "100%";
+        box.style.width = "min(" + (w + SLACK) + "px, 100%)";
+      }
+      box.style.maxWidth = "100%";
     }
 
     function renderGraph(steps, mode, retries) {
@@ -179,18 +285,38 @@
       }
       var C = $window.cytoscape;
       if (!C) { $scope.state = "error"; $scope.error = "Cytoscape failed to load."; return; }
+      $scope.dark = detectDark();
+      // Size the surface BEFORE (re)laying out so cytoscape frames content into
+      // the correct box.
+      sizeGraph(els.nodes.length);
+      // Topology signature: orientation + the ordered node ids. When it's
+      // unchanged (a status poll on the same run), we update node data IN PLACE
+      // and skip re-layout/re-fit — otherwise every poll re-fit nudged the zoom.
+      var sig = orientation() + "|" + els.nodes.map(function (n) { return n.data.id; }).join(",");
       try {
         if (!cy) {
           cy = C({ container: container, elements: els, style: cytoscapeStyle(mode),
-            layout: layoutFor(els), wheelSensitivity: 0.2, minZoom: 0.4, maxZoom: 2.5,
+            layout: layoutFor(els), wheelSensitivity: 0.2, minZoom: 0.4, maxZoom: 1.2,
           });
           cy.on("tap", "node", onNodeTap);
           cy.on("dragfree", "node", onDragFree);
+          cy.on("layoutstop", clampZoom);
+          lastLayoutSig = sig;
+          startCurrentPulse();
+        } else if (sig === lastLayoutSig) {
+          // Same run — refresh status/label/color in place, preserve pan/zoom.
+          els.nodes.forEach(function (nd) {
+            var node = cy.getElementById(nd.data.id);
+            if (node && node.length) { node.data(nd.data); }
+          });
+          cy.style().json(cytoscapeStyle(mode));
           startCurrentPulse();
         } else {
           cy.json({ elements: els });
           cy.style().json(cytoscapeStyle(mode));
+          if (cy.resize) cy.resize();
           cy.layout(layoutFor(els)).run();
+          lastLayoutSig = sig;
           startCurrentPulse();
         }
       } catch (e) {
@@ -199,14 +325,23 @@
       }
     }
 
+    // With only a few nodes the layout auto-fit zooms IN and blows the chips up
+    // huge; cap the zoom and re-center so nodes stay a sane chip size.
+    function clampZoom() {
+      if (!cy) return;
+      if (cy.zoom() > 1.2) { cy.zoom(1.2); cy.center(); }
+    }
+
     var pulseAnims = [];
     function startCurrentPulse() {
       for (var i = 0; i < pulseAnims.length; i++) pulseAnims[i].stop();
       pulseAnims = [];
       if (!cy) return;
       cy.nodes(".current").forEach(function (n) {
+        // Pulse the ring width only — keep the status color so a Running node still
+        // reads yellow while it breathes. (A fixed blue override buried the status.)
         var a = n.animation({
-          style: { "border-width": 9, "border-color": "#0a84ff", "opacity": 0.55 },
+          style: { "border-width": 10 },
           duration: 850, alternate: true, loop: true,
         });
         a.play();

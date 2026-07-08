@@ -29,6 +29,36 @@
         <small class="help-block">How often to refresh step status. 0/blank disables polling.</small>
       </div>
       <div class="form-group">
+        <label for="ztp-ag-cfg-orientation" class="control-label">Graph orientation</label>
+        <select id="ztp-ag-cfg-orientation" name="orientation" class="form-control"
+                data-testid="ztp-ag-cfg-orientation"
+                data-ng-model="config.orientation">
+          <option value="LR">Left → Right</option>
+          <option value="RL">Right → Left</option>
+          <option value="TB">Top → Down</option>
+          <option value="BT">Bottom → Up</option>
+          <option value="GRID">Zig-zag (grid)</option>
+        </select>
+        <small class="help-block">Direction the step flow is drawn.</small>
+      </div>
+      <div class="form-group">
+        <label for="ztp-ag-cfg-align" class="control-label">Content alignment</label>
+        <select id="ztp-ag-cfg-align" name="align" class="form-control"
+                data-testid="ztp-ag-cfg-align"
+                data-ng-model="config.align">
+          <option value="center">Center</option>
+          <option value="left">Left</option>
+        </select>
+        <small class="help-block">Center or left-align the title, legend, and graph.</small>
+      </div>
+      <div class="form-group">
+        <label for="ztp-ag-cfg-height" class="control-label">Graph height (px)</label>
+        <input id="ztp-ag-cfg-height" name="graphHeight" type="number" class="form-control" min="160" max="1200" step="20"
+               data-testid="ztp-ag-cfg-height"
+               data-ng-model="config.graphHeight" />
+        <small class="help-block">Height of the graph window. A long run scrolls inside it.</small>
+      </div>
+      <div class="form-group">
         <label class="cs-checkbox">
           <input type="checkbox" data-testid="ztp-ag-cfg-newtab"
                  data-ng-model="config.openInNewTab" />

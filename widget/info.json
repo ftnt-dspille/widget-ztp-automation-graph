@@ -2,7 +2,7 @@
   "name": "ztpAutomationGraph",
   "title": "ZTP Automation Step Graph",
   "subTitle": "Directed graph of a ZTP device's automation-step run-group, with live status and deep links.",
-  "version": "1.0.4",
+  "version": "1.0.28",
   "published_date": 1748908800,
   "releaseNotes": "Initial: directed step graph ordered by step number, live queueStatus polling, step-type icons (FortiManager/Playbook/...), glowing current step, click-to-deep-link, queued reorderable view.",
   "development": true,

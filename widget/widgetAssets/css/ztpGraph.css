@@ -26,5 +26,20 @@
 .ztp-ag__state { padding: 24px 8px; font-size: 13px; color: #52606d; }
 .ztp-ag__state--err { color: #ea0707; }
 .ztp-ag__graph-wrap { position: relative; }
-.ztp-ag__cy { width: 100%; height: 380px; min-height: 320px; border: 1px solid #e4e7eb; border-radius: 6px; background: #fbfcfd; }
+.ztp-ag__cy { position: relative; width: 100%; height: 380px; min-height: 180px; max-width: 100%; overflow: auto; border: 1px solid #e4e7eb; border-radius: 6px; background: #fbfcfd; margin: 0; }
+.ztp-ag__cy-inner { width: 100%; height: 100%; }
 .ztp-ag__hint { margin-top: 6px; font-size: 11px; color: #7b8794; font-style: italic; }
+.ztp-ag--center .ztp-ag__header { justify-content: center; }
+.ztp-ag--center .ztp-ag__legend { justify-content: center; }
+.ztp-ag--center .ztp-ag__cy { margin-left: auto; margin-right: auto; }
+.ztp-ag--center .ztp-ag__hint { text-align: center; }
+
+/* Dark theme (SOAR 8.0 default). ztp-ag--dark is toggled by the controller. */
+.ztp-ag--dark { color: #e4e7eb; }
+.ztp-ag--dark .ztp-ag__header { border-bottom-color: #2b3648; }
+.ztp-ag--dark .ztp-ag__device,
+.ztp-ag--dark .ztp-ag__legend,
+.ztp-ag--dark .ztp-ag__state { color: #9aa5b4; }
+.ztp-ag--dark .ztp-ag__rungrp { color: #c3cad6; background: #2b3648; }
+.ztp-ag--dark .ztp-ag__cy { background: #171e29; border-color: #2b3648; }
+.ztp-ag--dark .ztp-ag__hint { color: #7b8794; }

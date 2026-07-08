@@ -11,8 +11,8 @@
      ztpGraph.js is the typed pure-logic module (namespace global, no define).
      Path prefix is <name>-<version>/widgetAssets/...; `widget bump` rewrites the
      version segment on a bump (lint `stale-version-ref` flags a mismatch). -->
-<script src="ztpAutomationGraph-1.0.4/widgetAssets/js/graph-bundle.js"></script>
-<script src="ztpAutomationGraph-1.0.4/widgetAssets/js/ztpGraph.js"></script>
+<script src="ztpAutomationGraph-1.0.28/widgetAssets/js/graph-bundle.js"></script>
+<script src="ztpAutomationGraph-1.0.28/widgetAssets/js/ztpGraph.js"></script>
 <style>
 /* Inlined (not <link>) so the harness applies it — Angular $compile does not load
    <link> tags in templates, and the harness auto-injects only widgetAssets .js.
@@ -36,11 +36,34 @@
 .ztp-ag__state { padding: 24px 8px; font-size: 13px; color: #52606d; }
 .ztp-ag__state--err { color: #ea0707; }
 .ztp-ag__graph-wrap { position: relative; }
-.ztp-ag__cy { width: 100%; height: 380px; min-height: 320px; border: 1px solid #e4e7eb; border-radius: 6px; background: #fbfcfd; }
+/* Bounded scroll viewport: shrinks to the graph when small (centered), scrolls
+   when the run is long instead of running off-screen. Height is set inline from
+   config.graphHeight; width is capped to the graph content by the controller. */
+.ztp-ag__cy { position: relative; width: 100%; height: 380px; min-height: 180px; max-width: 100%; overflow: auto; border: 1px solid #e4e7eb; border-radius: 6px; background: #fbfcfd; margin: 0; }
+/* Inner cytoscape surface — sized to the step count by the controller (may exceed
+   the viewport → the viewport scrolls). Transparent so the viewport bg shows. */
+.ztp-ag__cy-inner { width: 100%; height: 100%; }
 .ztp-ag__hint { margin-top: 6px; font-size: 11px; color: #7b8794; font-style: italic; }
+/* Centered content (config.align==='center'): title row, legend, and graph box
+   all center horizontally so they line up instead of hugging the left edge. */
+.ztp-ag--center .ztp-ag__header { justify-content: center; }
+.ztp-ag--center .ztp-ag__legend { justify-content: center; }
+.ztp-ag--center .ztp-ag__cy { margin-left: auto; margin-right: auto; }
+.ztp-ag--center .ztp-ag__hint { text-align: center; }
+
+/* Dark theme (SOAR 8.0 default). ztp-ag--dark is toggled by the controller
+   (detectDark) so the canvas + chrome match the panel instead of a white box. */
+.ztp-ag--dark { color: #e4e7eb; }
+.ztp-ag--dark .ztp-ag__header { border-bottom-color: #2b3648; }
+.ztp-ag--dark .ztp-ag__device,
+.ztp-ag--dark .ztp-ag__legend,
+.ztp-ag--dark .ztp-ag__state { color: #9aa5b4; }
+.ztp-ag--dark .ztp-ag__rungrp { color: #c3cad6; background: #2b3648; }
+.ztp-ag--dark .ztp-ag__cy { background: #171e29; border-color: #2b3648; }
+.ztp-ag--dark .ztp-ag__hint { color: #7b8794; }
 </style>
 
-<div class="ztp-ag" data-testid="ztp-automation-graph-root">
+<div class="ztp-ag" data-ng-class="{'ztp-ag--dark': dark, 'ztp-ag--center': config.align === 'center'}" data-testid="ztp-automation-graph-root">
   <div class="ztp-ag__header">
     <div class="ztp-ag__title">
       <h5 class="ztp-ag__h">{{ config.title }}</h5>
@@ -63,7 +86,9 @@
     <div data-ng-if="state==='empty'" class="ztp-ag__state" data-testid="ztp-ag-empty">No automation steps found for this device.</div>
     <div data-ng-if="state==='error'" class="ztp-ag__state ztp-ag__state--err" data-testid="ztp-ag-error">{{ error }}</div>
     <div data-ng-show="state==='ready'" class="ztp-ag__graph-wrap" data-testid="ztp-ag-graph">
-      <div id="ztp-cy" class="ztp-ag__cy"></div>
+      <div class="ztp-ag__cy" data-ng-style="{ height: graphHeightPx }">
+        <div id="ztp-cy" class="ztp-ag__cy-inner"></div>
+      </div>
       <div class="ztp-ag__hint" data-ng-if="mode==='queued'">Drag nodes to reorder (read-only preview — saving order is not yet enabled).</div>
     </div>
   </div>
