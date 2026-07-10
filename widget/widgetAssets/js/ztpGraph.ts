@@ -87,6 +87,9 @@ namespace ztpGraph {
     isTerminal: boolean;
     recordId: string;
     tooltip: string;
+    name: string;
+    runGroup: string;
+    error: string;
   }
 
   export interface NodeDef { data: NodeData; classes: string; grabbable: boolean; }
@@ -324,6 +327,9 @@ namespace ztpGraph {
           isTerminal: si.isTerminal,
           recordId: id,
           tooltip: nodeTooltip(s),
+          name: stepName,
+          runGroup: runGroupName(s),
+          error: errorMessage(s),
         },
         classes: classes.join(" "),
         grabbable: grabbable,

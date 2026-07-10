@@ -243,9 +243,9 @@ var ztpGraph;
             var id = stepRecordId(s) || ("step-" + stepNum(s));
             var isCur = curId !== null && id === curId;
             var labelNum = (s.stepNumber == null) ? "?" : String(s.stepNumber);
-            // Show the step NAME on the node, prefixed by the step number. Fall back
-            // to "Step N" when a step has no name. Long names wrap (text-wrap in the
-            // node style) so they don't overflow the canvas.
+            // Show the step NAME on the node, prefixed by the step number. Fall back to
+            // "Step N" when a step has no name. Long names wrap (text-wrap in the node
+            // style) so they don't overflow the canvas.
             var stepName = (s.name == null ? "" : String(s.name)).trim();
             var label = stepName ? (labelNum + ". " + stepName) : ("Step " + labelNum);
             var classes = [si.value ? "status-" + si.value.toLowerCase() : "status-unknown",
@@ -264,6 +264,9 @@ var ztpGraph;
                     isTerminal: si.isTerminal,
                     recordId: id,
                     tooltip: nodeTooltip(s),
+                    name: stepName,
+                    runGroup: runGroupName(s),
+                    error: errorMessage(s),
                 },
                 classes: classes.join(" "),
                 grabbable: grabbable,

@@ -42,6 +42,16 @@
         <small class="help-block">Direction the step flow is drawn.</small>
       </div>
       <div class="form-group">
+        <label for="ztp-ag-cfg-nodestyle" class="control-label">Step node style</label>
+        <select id="ztp-ag-cfg-nodestyle" name="nodeStyle" class="form-control"
+                data-testid="ztp-ag-cfg-nodestyle"
+                data-ng-model="config.nodeStyle">
+          <option value="chip">Chip — compact icon, title below</option>
+          <option value="card">Card — wide rectangle, title inside</option>
+        </select>
+        <small class="help-block">Card nodes put the step title inside the rectangle beside the icon.</small>
+      </div>
+      <div class="form-group">
         <label for="ztp-ag-cfg-align" class="control-label">Content alignment</label>
         <select id="ztp-ag-cfg-align" name="align" class="form-control"
                 data-testid="ztp-ag-cfg-align"
@@ -63,6 +73,13 @@
           <input type="checkbox" data-testid="ztp-ag-cfg-newtab"
                  data-ng-model="config.openInNewTab" />
           Open a step's record in a new browser tab when its node is clicked
+        </label>
+      </div>
+      <div class="form-group">
+        <label class="cs-checkbox">
+          <input type="checkbox" data-testid="ztp-ag-cfg-blink"
+                 data-ng-model="config.blinkCurrent" />
+          Blink (pulse the ring of) the current step
         </label>
       </div>
     </div>

@@ -86,4 +86,63 @@ test.describe('ztpAutomationGraph', () => {
     await expect(page.getByTestId('ztp-ag-graph')).toBeVisible();
     expect(await page.locator('.ztp-ag__hint').count()).toBe(0);
   });
+
+  test('tapping a node opens the step detail modal with an Open button', async ({ page }) => {
+    // Stub window.open so the "Open" button records the deep-link instead of
+    // actually navigating a popup to the (real) platform route — which the
+    // hermetic tier would flag as an un-snapshotted leak.
+    await page.addInitScript(() => {
+      window.__opened = [];
+      window.open = (url, target) => { window.__opened.push([url, target]); return null; };
+    });
+    await mount(page);
+    await expect(page.getByTestId('ztp-ag-graph')).toBeVisible();
+    // Cytoscape renders nodes to <canvas>, so there's no DOM node to click.
+    // Drive the controller's tap handler through the live cy instance (the
+    // controller exposes it as window.__ztpCy) by emitting a 'tap' on the first
+    // node — exactly what a real click dispatches. The handler reads
+    // evt.target.data().
+    await page.waitForFunction(() => window.__ztpCy && window.__ztpCy.nodes().length > 0);
+    await page.evaluate(() => {
+      const cy = window.__ztpCy;
+      cy.nodes()[0].emit('tap');
+    });
+
+    const modal = page.getByTestId('ztp-ag-modal');
+    await expect(modal).toBeVisible();
+    await expect(page.getByTestId('ztp-ag-modal-title')).toContainText('Step');
+    await expect(page.getByTestId('ztp-ag-modal-open')).toBeVisible();
+
+    // Open button opens a new tab to the step's view-panel deep link.
+    await page.getByTestId('ztp-ag-modal-open').click();
+    const opened = await page.evaluate(() => window.__opened);
+    expect(opened).toHaveLength(1);
+    expect(opened[0][0]).toContain('/modules/view-panel/ztpf_device_automation_steps/');
+    expect(opened[0][1]).toBe('_blank');
+
+    // Backdrop click dismisses.
+    await page.getByTestId('ztp-ag-modal-backdrop').click({ position: { x: 5, y: 5 } });
+    await expect(modal).toBeHidden();
+  });
+
+  test('centers the empty-state message when align=center', async ({ page }) => {
+    // Empty steps collection -> state==='empty'; align:center -> the message
+    // should be centered like the title, not hugging the left edge.
+    await page.route('**/api/3/ztpf_device_automation_steps**', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ '@type': 'hydra:Collection', 'hydra:totalItems': 0, 'hydra:member': [] }) }));
+    await page.addInitScript((widgetId) => {
+      localStorage.setItem('harness.widget', widgetId);
+      localStorage.setItem('harness.ctx', 'viewpanel');
+      localStorage.setItem('harness.module', 'ztpf_devices');
+      localStorage.setItem('harness.id', 'seed-ztp-device-1');
+      localStorage.setItem('harness:config:' + widgetId, JSON.stringify({ align: 'center' }));
+    }, id);
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await waitForRender(page);
+
+    const empty = page.getByTestId('ztp-ag-empty');
+    await expect(empty).toBeVisible();
+    await expect(empty).toHaveCSS('text-align', 'center');
+  });
 });

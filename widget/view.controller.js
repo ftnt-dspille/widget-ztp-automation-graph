@@ -4,7 +4,7 @@
    Copyright end */
 // @ts-check
 // VIEW controller. Harness/SOAR resolves the name as `<name><ver>DevCtrl`
-// (ztpAutomationGraph1028DevCtrl); `widget bump` rewrites that suffix — never
+// (ztpAutomationGraph1032DevCtrl); `widget bump` rewrites that suffix — never
 // hand-edit it. See KNOWLEDGEBASE.md + plans/sorted-foraging-clarke.md.
 //
 // Mapping rules + the data model live in the typed module widgetAssets/js/
@@ -18,9 +18,9 @@
   "use strict";
   angular
     .module("cybersponse")
-    .controller("ztpAutomationGraph1028DevCtrl", ztpAutomationGraph1028DevCtrl);
+    .controller("ztpAutomationGraph1032DevCtrl", ztpAutomationGraph1032DevCtrl);
 
-  ztpAutomationGraph1028DevCtrl.$inject = [
+  ztpAutomationGraph1032DevCtrl.$inject = [
     "$scope", "config", "$state", "FormEntityService",
     "$http", "$window", "$timeout",
   ];
@@ -28,14 +28,15 @@
   /** @param {object} $scope @param {object} config @param {object} $state
    *  @param {object} FormEntityService @param {object} $http
    *  @param {object} $window @param {object} $timeout */
-  function ztpAutomationGraph1028DevCtrl($scope, config, $state, FormEntityService,
+  function ztpAutomationGraph1032DevCtrl($scope, config, $state, FormEntityService,
                                         $http, $window, $timeout) {
     var zg = $window.ztpGraph;
     var STEP_MODULE = "ztpf_device_automation_steps";
 
     $scope.config = angular.extend(
       {}, { title: "ZTP Automation Step Graph", pollSeconds: 6, openInNewTab: true,
-            orientation: "LR", graphHeight: 380, align: "center" },
+            orientation: "LR", graphHeight: 380, align: "center", blinkCurrent: true,
+            nodeStyle: "chip" },
       config || {});
     // Height of the (bounded, scrollable) graph viewport. Long runs scroll inside
     // it rather than growing the panel. Clamped to a sane range.
@@ -71,11 +72,11 @@
     // color — a white glyph directly on a yellow "Running" fill washed out. Inner
     // detail uses the node-fill slate so it reads on the white shapes.
     var ICONS = {
-      fmg: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" fill="#fff"/><rect x="7" y="8.4" width="10" height="1.6" rx=".8" fill="#2b3648"/><rect x="7" y="11.2" width="10" height="1.6" rx=".8" fill="#2b3648"/><rect x="7" y="14" width="7" height="1.6" rx=".8" fill="#2b3648"/></svg>'),
-      playbook: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="16" rx="2" fill="#fff"/><rect x="8.5" y="7.5" width="7" height="1.5" rx=".7" fill="#2b3648"/><rect x="8.5" y="10.5" width="7" height="1.5" rx=".7" fill="#2b3648"/><rect x="8.5" y="13.5" width="4.5" height="1.5" rx=".7" fill="#2b3648"/></svg>'),
-      fortisoar: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#fff" d="M12 3l7 2.6v5.2c0 4.6-3 8.3-7 9.9-4-1.6-7-5.3-7-9.9V5.6z"/></svg>'),
-      ztpf: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path stroke="#fff" stroke-width="1.6" fill="none" d="M12 8V5M12 8L6 16M12 8l6 8"/><circle cx="12" cy="5" r="2.4" fill="#fff"/><circle cx="6" cy="17" r="2.4" fill="#fff"/><circle cx="18" cy="17" r="2.4" fill="#fff"/></svg>'),
-      generic: svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.5" fill="#fff"/></svg>'),
+      fmg: svgUri('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" fill="#fff"/><rect x="7" y="8.4" width="10" height="1.6" rx=".8" fill="#2b3648"/><rect x="7" y="11.2" width="10" height="1.6" rx=".8" fill="#2b3648"/><rect x="7" y="14" width="7" height="1.6" rx=".8" fill="#2b3648"/></svg>'),
+      playbook: svgUri('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="16" rx="2" fill="#fff"/><rect x="8.5" y="7.5" width="7" height="1.5" rx=".7" fill="#2b3648"/><rect x="8.5" y="10.5" width="7" height="1.5" rx=".7" fill="#2b3648"/><rect x="8.5" y="13.5" width="4.5" height="1.5" rx=".7" fill="#2b3648"/></svg>'),
+      fortisoar: svgUri('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="#fff" d="M12 3l7 2.6v5.2c0 4.6-3 8.3-7 9.9-4-1.6-7-5.3-7-9.9V5.6z"/></svg>'),
+      ztpf: svgUri('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path stroke="#fff" stroke-width="1.6" fill="none" d="M12 8V5M12 8L6 16M12 8l6 8"/><circle cx="12" cy="5" r="2.4" fill="#fff"/><circle cx="6" cy="17" r="2.4" fill="#fff"/><circle cx="18" cy="17" r="2.4" fill="#fff"/></svg>'),
+      generic: svgUri('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.5" fill="#fff"/></svg>'),
     };
 
     // Detect whether the widget sits on a dark panel (SOAR 8.0 default) by walking
@@ -174,10 +175,31 @@
       var labelColor = dark ? "#e8ebf0" : "#3a4657";
       var labelOutline = dark ? "#171e29" : "#ffffff";
       var edgeColor = dark ? "#5b6675" : "#b7bdc7";
-      var s = [
-        { selector: "node", style: {
+      // Two node presentations (config.nodeStyle):
+      //   "chip" — compact 52² square, icon centered, title sits BELOW the node.
+      //   "card" — wide rectangle, icon pinned left, title INSIDE the rectangle.
+      var iconOf = function (n) { return ICONS[n.data("icon")] || ICONS.generic; };
+      var nodeStyle;
+      if (isCardNode()) {
+        nodeStyle = {
           "background-color": nodeFill,
-          "background-image": function (n) { return ICONS[n.data("icon")] || ICONS.generic; },
+          "background-image": iconOf,
+          // Icon pinned to the left edge; label fills the remaining width, so the
+          // background is fixed-px (not %) and left-anchored rather than centered.
+          "background-width": "26px", "background-height": "26px",
+          "background-position-x": "14px", "background-position-y": "50%",
+          "background-fit": "none", "background-clip": "node",
+          "label": "data(label)", "text-valign": "center", "text-halign": "center",
+          "text-wrap": "wrap", "text-max-width": "128px",
+          // Nudge the centered label right of the icon so the two don't overlap.
+          "text-margin-x": 18, "color": "#e8ebf0", "font-size": 11, "font-weight": 600,
+          "border-width": 4, "border-color": "data(color)", "width": 196, "height": 50,
+          "shape": "round-rectangle", "text-outline-width": 0,
+        };
+      } else {
+        nodeStyle = {
+          "background-color": nodeFill,
+          "background-image": iconOf,
           "background-width": "50%", "background-height": "50%",
           "background-fit": "contain", "background-clip": "node",
           "label": "data(label)", "text-valign": "bottom", "text-halign": "center",
@@ -185,7 +207,10 @@
           "text-margin-y": 7, "color": labelColor, "font-size": 12, "font-weight": 600,
           "border-width": 4, "border-color": "data(color)", "width": 52, "height": 52,
           "shape": "round-rectangle", "text-outline-width": 3, "text-outline-color": labelOutline,
-        }},
+        };
+      }
+      var s = [
+        { selector: "node", style: nodeStyle },
         { selector: "node.current", style: { "border-width": 5 } },
         { selector: "edge", style: {
           "width": 2, "line-color": edgeColor,
@@ -198,6 +223,11 @@
         s.push({ selector: "node", style: { "cursor": "grab" }});
       }
       return s;
+    }
+
+    // Wide "card" node (title inside the rectangle) vs the default compact chip.
+    function isCardNode() {
+      return String($scope.config.nodeStyle || "chip").toLowerCase() === "card";
     }
 
     // Normalize config.orientation to one of LR|RL|TB|BT|GRID (default LR).
@@ -246,7 +276,11 @@
       var orient = orientation();
       var n = Math.max(1, nodeCount || 0);
       var viewH = box.clientHeight || 380;
-      var PER_H = 175, PER_V = 120, PAD = 70;
+      // Card nodes are ~196px wide, so horizontal flows need a wider per-step
+      // stride and the vertical column needs to be wider to hold them.
+      var card = isCardNode();
+      var PER_H = card ? 230 : 175, PER_V = 120, PAD = 70;
+      var VCOL = card ? 220 : 240;
       // The box uses border-box sizing, so its inner content area is (width - 2*border).
       // Make the box a few px WIDER than the inner surface so an exact-fit graph
       // doesn't trip a phantom scrollbar; a genuinely-too-wide run still clamps to
@@ -262,7 +296,7 @@
       } else if (orient === "TB" || orient === "BT") {
         // Single column — keep the box narrow (don't span the panel); the run
         // grows downward and scrolls.
-        var vw = 240;
+        var vw = VCOL;
         inner.style.width = vw + "px";
         inner.style.height = Math.max(viewH, n * PER_V + PAD) + "px";
         box.style.width = "min(" + (vw + SLACK) + "px, 100%)";
@@ -301,15 +335,37 @@
           cy.on("tap", "node", onNodeTap);
           cy.on("dragfree", "node", onDragFree);
           cy.on("layoutstop", clampZoom);
+          $window.__ztpCy = cy; // expose for debugging / e2e node-tap driving
           lastLayoutSig = sig;
           startCurrentPulse();
         } else if (sig === lastLayoutSig) {
           // Same run — refresh status/label/color in place, preserve pan/zoom.
+          // BOTH data AND classes must be re-applied: status/color live in data
+          // (border-color: data(color)), but the "current" flag + status-*/mode
+          // classes live in the class list. Updating only data froze the pulse and
+          // class-keyed styling on whichever node was current at FIRST render, so a
+          // poll that advanced the run (step 1 Complete → step 2 Running) never
+          // moved the highlight. cy.node.classes(str) replaces the whole class set.
           els.nodes.forEach(function (nd) {
             var node = cy.getElementById(nd.data.id);
-            if (node && node.length) { node.data(nd.data); }
+            if (node && node.length) {
+              node.data(nd.data);
+              if (nd.classes != null) node.classes(nd.classes);
+            }
           });
           cy.style().json(cytoscapeStyle(mode));
+          // Repaint the status ring explicitly, AFTER re-applying the stylesheet.
+          // The sheet maps border-color to data(color), but replacing a node's
+          // whole data object doesn't reliably re-run that mapper on the live
+          // cytoscape build — the ring stayed frozen at the first-render color
+          // while the poll fetched new queueStatus. A direct per-element style
+          // (bypass) always repaints and out-ranks the mapper, so the ring tracks
+          // the live status.
+          els.nodes.forEach(function (nd) {
+            if (!nd.data.color) return;
+            var node = cy.getElementById(nd.data.id);
+            if (node && node.length) { node.style("border-color", nd.data.color); }
+          });
           startCurrentPulse();
         } else {
           cy.json({ elements: els });
@@ -333,29 +389,66 @@
     }
 
     var pulseAnims = [];
-    function startCurrentPulse() {
-      for (var i = 0; i < pulseAnims.length; i++) pulseAnims[i].stop();
+    var pulseStopped = false;
+    function stopCurrentPulse() {
+      pulseStopped = true;
+      for (var i = 0; i < pulseAnims.length; i++) { try { pulseAnims[i].stop(); } catch (e) { /* noop */ } }
       pulseAnims = [];
+    }
+    function startCurrentPulse() {
+      stopCurrentPulse();
       if (!cy) return;
+      // Blinking the current step is opt-out (config.blinkCurrent, default on).
+      // Disabled → the .current node keeps its static thicker ring (§node.current
+      // style) but doesn't breathe.
+      if ($scope.config.blinkCurrent === false) return;
+      pulseStopped = false;
+      // cytoscape's animation() has NO loop/alternate options (they're silently
+      // ignored — the earlier version played border 5→10 ONCE and froze). Drive a
+      // real loop by chaining grow→shrink on each animation's completion promise.
+      // Pulse the ring WIDTH only so a Running node keeps its status color while it
+      // breathes (a fixed color override buried the status).
+      var LO = 5, HI = 12, DUR = 700, EASE = "ease-in-out-sine";
       cy.nodes(".current").forEach(function (n) {
-        // Pulse the ring width only — keep the status color so a Running node still
-        // reads yellow while it breathes. (A fixed blue override buried the status.)
-        var a = n.animation({
-          style: { "border-width": 10 },
-          duration: 850, alternate: true, loop: true,
-        });
-        a.play();
-        pulseAnims.push(a);
+        function step(toWidth, next) {
+          if (pulseStopped || !cy) return;
+          var a = n.animation({ style: { "border-width": toWidth }, duration: DUR, easing: EASE });
+          pulseAnims.push(a);
+          a.play().promise("complete").then(function () { if (!pulseStopped) next(); });
+        }
+        var grow = function () { step(HI, shrink); };
+        var shrink = function () { step(LO, grow); };
+        grow();
       });
     }
 
+    // Tapping a node opens an in-widget detail modal (step info + an "Open"
+    // button that deep-links the record). We show a modal rather than navigating
+    // straight away so the user can read status/error/run-group in context first.
     function onNodeTap(evt) {
-      var id = evt.target.data("recordId");
-      if (!id) return;
-      var url = "/modules/view-panel/" + STEP_MODULE + "/" + id;
-      if ($scope.config.openInNewTab) $window.open(url, "_blank");
-      else $window.location.href = url;
+      var d = evt.target.data();
+      if (!d || !d.recordId) return;
+      $scope.selectedStep = {
+        stepNumber: d.stepNumber,
+        name: d.name || "",
+        label: d.label || "",
+        status: d.status || "unknown",
+        color: d.color,
+        runGroup: d.runGroup || "",
+        error: d.error || "",
+        recordId: d.recordId,
+        url: "/modules/view-panel/" + STEP_MODULE + "/" + d.recordId,
+      };
+      $scope.$applyAsync();
     }
+    $scope.selectedStep = null;
+    $scope.closeStep = function () { $scope.selectedStep = null; };
+    $scope.openSelectedStep = function () {
+      var sel = $scope.selectedStep;
+      if (!sel || !sel.url) return;
+      if ($scope.config.openInNewTab) $window.open(sel.url, "_blank");
+      else $window.location.href = sel.url;
+    };
 
     function onDragFree() {
       // Queued-only, LOCAL reorder (visual). Persisting the new step-number order
@@ -382,7 +475,7 @@
 
     $scope.$on("$destroy", function () {
       cancelPoll();
-      for (var i = 0; i < pulseAnims.length; i++) pulseAnims[i].stop();
+      stopCurrentPulse();
       if (cy) { try { cy.destroy(); } catch (e) {} cy = null; }
     });
 

@@ -70,6 +70,9 @@ declare namespace ztpGraph {
         isTerminal: boolean;
         recordId: string;
         tooltip: string;
+        name: string;
+        runGroup: string;
+        error: string;
     }
     interface NodeDef {
         data: NodeData;

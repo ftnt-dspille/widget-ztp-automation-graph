@@ -9,7 +9,7 @@
 (function () {
   angular
     .module("cybersponse")
-    .controller("editZtpAutomationGraph1028DevCtrl", editZtpAutomationGraph1028DevCtrl);
+    .controller("editZtpAutomationGraph1032DevCtrl", editZtpAutomationGraph1032DevCtrl);
 
   // MUST inject `config` — the host passes the SAVED widget config in as this
   // dependency, NOT via $scope inheritance. Reading `$scope.config` here instead
@@ -17,13 +17,14 @@
   // modal with a fresh object, so the user's saved choices never round-trip.
   // Bind the injected object with angular.extend(defaults, config) so defaults
   // fill only the gaps and existing values survive. (lint: edit-config-inject)
-  editZtpAutomationGraph1028DevCtrl.$inject = ["$scope", "$uibModalInstance", "config"];
+  editZtpAutomationGraph1032DevCtrl.$inject = ["$scope", "$uibModalInstance", "config"];
 
-  function editZtpAutomationGraph1028DevCtrl($scope, $uibModalInstance, config) {
+  function editZtpAutomationGraph1032DevCtrl($scope, $uibModalInstance, config) {
     // Defaults fill only missing keys; saved values (incl. orientation/graphHeight) win.
     $scope.config = angular.extend(
       {}, { title: "ZTP Automation Step Graph", pollSeconds: 6, openInNewTab: true,
-            orientation: "LR", graphHeight: 380, align: "center" },
+            orientation: "LR", graphHeight: 380, align: "center", blinkCurrent: true,
+            nodeStyle: "chip" },
       config || {});
 
     // Modal contract — without these, Save/Cancel won't close the SOAR modal.
