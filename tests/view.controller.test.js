@@ -14,7 +14,7 @@ const zg = require("../widget/widgetAssets/js/ztpGraph.js");
 const DEVICE = require("../widget/widgetAssets/fixtures/api3/record.json");
 const STEPS = require("../widget/widgetAssets/fixtures/api3/ztpf_device_automation_steps.json");
 
-const CTRL_NAME = "ztpAutomationGraph1032DevCtrl";
+const CTRL_NAME = "ztpAutomationGraph1033DevCtrl";
 const ngModule = window.angular.mock.module; // eslint-disable-line no-undef
 const ngInject = window.angular.mock.inject; // eslint-disable-line no-undef
 

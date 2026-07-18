@@ -4,7 +4,7 @@
    Copyright end */
 // @ts-check
 // VIEW controller. Harness/SOAR resolves the name as `<name><ver>DevCtrl`
-// (ztpAutomationGraph1032DevCtrl); `widget bump` rewrites that suffix — never
+// (ztpAutomationGraph1033DevCtrl); `widget bump` rewrites that suffix — never
 // hand-edit it. See KNOWLEDGEBASE.md + plans/sorted-foraging-clarke.md.
 //
 // Mapping rules + the data model live in the typed module widgetAssets/js/
@@ -18,9 +18,9 @@
   "use strict";
   angular
     .module("cybersponse")
-    .controller("ztpAutomationGraph1032DevCtrl", ztpAutomationGraph1032DevCtrl);
+    .controller("ztpAutomationGraph1033DevCtrl", ztpAutomationGraph1033DevCtrl);
 
-  ztpAutomationGraph1032DevCtrl.$inject = [
+  ztpAutomationGraph1033DevCtrl.$inject = [
     "$scope", "config", "$state", "FormEntityService",
     "$http", "$window", "$timeout",
   ];
@@ -28,7 +28,7 @@
   /** @param {object} $scope @param {object} config @param {object} $state
    *  @param {object} FormEntityService @param {object} $http
    *  @param {object} $window @param {object} $timeout */
-  function ztpAutomationGraph1032DevCtrl($scope, config, $state, FormEntityService,
+  function ztpAutomationGraph1033DevCtrl($scope, config, $state, FormEntityService,
                                         $http, $window, $timeout) {
     var zg = $window.ztpGraph;
     var STEP_MODULE = "ztpf_device_automation_steps";

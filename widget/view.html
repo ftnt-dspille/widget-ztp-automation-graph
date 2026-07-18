@@ -11,8 +11,8 @@
      ztpGraph.js is the typed pure-logic module (namespace global, no define).
      Path prefix is <name>-<version>/widgetAssets/...; `widget bump` rewrites the
      version segment on a bump (lint `stale-version-ref` flags a mismatch). -->
-<script src="ztpAutomationGraph-1.0.32/widgetAssets/js/graph-bundle.js"></script>
-<script src="ztpAutomationGraph-1.0.32/widgetAssets/js/ztpGraph.js"></script>
+<script src="ztpAutomationGraph-1.0.33/widgetAssets/js/graph-bundle.js"></script>
+<script src="ztpAutomationGraph-1.0.33/widgetAssets/js/ztpGraph.js"></script>
 <style>
 /* Inlined (not <link>) so the harness applies it — Angular $compile does not load
    <link> tags in templates, and the harness auto-injects only widgetAssets .js.
@@ -138,7 +138,7 @@
         <dd data-ng-if="selectedStep.error" class="ztp-ag__modal-err">{{ selectedStep.error }}</dd>
       </dl>
       <div class="ztp-ag__modal-foot">
-        <button type="button" class="ztp-ag__btn ztp-ag__btn--ghost" data-ng-click="closeStep()">Close</button>
+        <button type="button" class="ztp-ag__btn ztp-ag__btn--ghost" data-ng-click="closeStep()" data-testid="ztp-ag-modal-close">Close</button>
         <button type="button" class="ztp-ag__btn ztp-ag__btn--primary" data-ng-click="openSelectedStep()"
                 data-testid="ztp-ag-modal-open">Open</button>
       </div>

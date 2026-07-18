@@ -4,10 +4,10 @@
      form with no way to save. Bind to object properties (config.X), never bare
      words: ng-include/ng-if/ng-repeat create child scopes and a bare ng-model
      writes shadow the parent. See KNOWLEDGEBASE.md. -->
-<form data-ng-submit="save()" class="noMargin" name="editZtpAutomationGraphForm" novalidate>
+<form data-ng-submit="save()" class="noMargin" name="editZtpAutomationGraphForm" novalidate data-testid="ztp-ag-edit-form">
   <div class="modal-header">
     <h3 class="modal-title col-md-9">Edit ZTP Automation Step Graph</h3>
-    <button type="button" class="close" data-ng-click="cancel()" data-dismiss="modal"
+    <button type="button" class="close" data-ng-click="cancel()" data-dismiss="modal" data-testid="ztp-ag-edit-close-x"
             aria-label="Close" id="close-edit-widget-form-btn">
       <div aria-hidden="true" class="version-button">+</div>
     </button>
@@ -89,7 +89,7 @@
     <button id="edit-widget-save" type="submit" class="btn btn-sm btn-primary">
       <i class="icon icon-check margin-right-sm"></i>Save
     </button>
-    <button id="edit-widget-cancel" type="button" class="btn btn-sm btn-default" data-ng-click="cancel()">
+    <button id="edit-widget-cancel" type="button" class="btn btn-sm btn-default" data-ng-click="cancel()" data-testid="ztp-ag-edit-cancel">
       <i class="icon icon-close margin-right-sm"></i>Close
     </button>
   </div>
