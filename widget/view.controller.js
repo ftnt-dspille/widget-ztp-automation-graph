@@ -4,7 +4,7 @@
    Copyright end */
 // @ts-check
 // VIEW controller. Harness/SOAR resolves the name as `<name><ver>DevCtrl`
-// (ztpAutomationGraph1033DevCtrl); `widget bump` rewrites that suffix — never
+// (ztpAutomationGraph1034DevCtrl); `widget bump` rewrites that suffix -- never
 // hand-edit it. See KNOWLEDGEBASE.md + plans/sorted-foraging-clarke.md.
 //
 // Mapping rules + the data model live in the typed module widgetAssets/js/
@@ -12,15 +12,15 @@
 // This controller only orchestrates: read device -> fetch canonical step
 // records -> map via ztpGraph -> render with Cytoscape -> poll for live status
 // -> deep-link on tap. Field names confirmed live (memory ztp-device-automation-
-// steps-schema). The embedded device.ztpfArtifact.steps[] summary is STALE —
+// steps-schema). The embedded device.ztpfArtifact.steps[] summary is STALE --
 // we always fetch canonical queueStatus separately (plan §3/§4/§6).
 (function () {
   "use strict";
   angular
     .module("cybersponse")
-    .controller("ztpAutomationGraph1033DevCtrl", ztpAutomationGraph1033DevCtrl);
+    .controller("ztpAutomationGraph1034DevCtrl", ztpAutomationGraph1034DevCtrl);
 
-  ztpAutomationGraph1033DevCtrl.$inject = [
+  ztpAutomationGraph1034DevCtrl.$inject = [
     "$scope", "config", "$state", "FormEntityService",
     "$http", "$window", "$timeout",
   ];
@@ -28,7 +28,7 @@
   /** @param {object} $scope @param {object} config @param {object} $state
    *  @param {object} FormEntityService @param {object} $http
    *  @param {object} $window @param {object} $timeout */
-  function ztpAutomationGraph1033DevCtrl($scope, config, $state, FormEntityService,
+  function ztpAutomationGraph1034DevCtrl($scope, config, $state, FormEntityService,
                                         $http, $window, $timeout) {
     var zg = $window.ztpGraph;
     var STEP_MODULE = "ztpf_device_automation_steps";
@@ -63,13 +63,13 @@
     var deviceArtifact = null;
     var ztpfRunning = false;
 
-    // Inline SVG icons (white glyph on transparent) — no external asset files.
+    // Inline SVG icons (white glyph on transparent) -- no external asset files.
     function svgUri(svg) {
       return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
     }
     // Glyphs are centered in the 0 0 24 24 viewBox and drawn WHITE, so they sit on
     // the node's dark fill (see cytoscapeStyle) with high contrast on every status
-    // color — a white glyph directly on a yellow "Running" fill washed out. Inner
+    // color -- a white glyph directly on a yellow "Running" fill washed out. Inner
     // detail uses the node-fill slate so it reads on the white shapes.
     var ICONS = {
       fmg: svgUri('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" fill="#fff"/><rect x="7" y="8.4" width="10" height="1.6" rx=".8" fill="#2b3648"/><rect x="7" y="11.2" width="10" height="1.6" rx=".8" fill="#2b3648"/><rect x="7" y="14" width="7" height="1.6" rx=".8" fill="#2b3648"/></svg>'),
@@ -168,7 +168,7 @@
       var queued = mode === "queued";
       var dark = $scope.dark;
       // The chip fill is a fixed dark slate on both themes (status reads via the
-      // colored ring, not the fill) so the WHITE icon always has contrast — a
+      // colored ring, not the fill) so the WHITE icon always has contrast -- a
       // status-colored fill washed out the icon on light statuses. Labels + edges
       // do flip with the theme so they read on the canvas.
       var nodeFill = "#2b3648";
@@ -176,8 +176,8 @@
       var labelOutline = dark ? "#171e29" : "#ffffff";
       var edgeColor = dark ? "#5b6675" : "#b7bdc7";
       // Two node presentations (config.nodeStyle):
-      //   "chip" — compact 52² square, icon centered, title sits BELOW the node.
-      //   "card" — wide rectangle, icon pinned left, title INSIDE the rectangle.
+      //   "chip" -- compact 52² square, icon centered, title sits BELOW the node.
+      //   "card" -- wide rectangle, icon pinned left, title INSIDE the rectangle.
       var iconOf = function (n) { return ICONS[n.data("icon")] || ICONS.generic; };
       var nodeStyle;
       if (isCardNode()) {
@@ -253,14 +253,14 @@
         var cols = Math.max(1, Math.ceil(Math.sqrt(n)));
         return { name: "grid", cols: cols, condense: true, avoidOverlap: true,
                  sort: function (a, b) { return (a.data("stepNumber") || 0) - (b.data("stepNumber") || 0); },
-                 animate: false };
+                 animate: false, fit: false };
       }
       if ($window.cytoscapeDagre) {
         // dagre rankDir accepts LR|RL|TB|BT directly.
-        return { name: "dagre", rankDir: orient, nodeSep: 36, rankSep: 70, animate: false };
+        return { name: "dagre", rankDir: orient, nodeSep: 36, rankSep: 70, animate: false, fit: false };
       }
       var rootId = els.nodes.length ? els.nodes[0].data.id : undefined;
-      var opts = { name: "breadthfirst", directed: true, circle: false, spacingFactor: 1.15, animate: false };
+      var opts = { name: "breadthfirst", directed: true, circle: false, spacingFactor: 1.15, animate: false, fit: false };
       if (rootId) opts.roots = [rootId];
       return opts;
     }
@@ -280,7 +280,11 @@
       // stride and the vertical column needs to be wider to hold them.
       var card = isCardNode();
       var PER_H = card ? 230 : 175, PER_V = 120, PAD = 70;
-      var VCOL = card ? 220 : 240;
+      // A card node is 196px wide + 8px of border and dagre pads 30px a side,
+      // so a vertical column of cards needs ~264px. The old 220 was NARROWER than
+      // the 240 used for 52px chips -- inverted, and it was what forced the
+      // width-constrained zoom that squashed the whole run (see fitGraphTop).
+      var VCOL = card ? 280 : 240;
       // The box uses border-box sizing, so its inner content area is (width - 2*border).
       // Make the box a few px WIDER than the inner surface so an exact-fit graph
       // doesn't trip a phantom scrollbar; a genuinely-too-wide run still clamps to
@@ -294,7 +298,7 @@
         inner.style.height = Math.max(viewH, rows * PER_V + PAD) + "px";
         box.style.width = "min(" + (cw + SLACK) + "px, 100%)";
       } else if (orient === "TB" || orient === "BT") {
-        // Single column — keep the box narrow (don't span the panel); the run
+        // Single column -- keep the box narrow (don't span the panel); the run
         // grows downward and scrolls.
         var vw = VCOL;
         inner.style.width = vw + "px";
@@ -313,33 +317,39 @@
       retries = retries || 0;
       var els = zg.toElements(steps, { mode: mode, stepModule: STEP_MODULE });
       var container = document.getElementById("ztp-cy");
-      if (!container) {  // view not linked yet — retry briefly
+      if (!container) {  // view not linked yet -- retry briefly
         if (retries < 40) { $timeout(function () { renderGraph(steps, mode, retries + 1); }, 50); }
         return;
       }
       var C = $window.cytoscape;
       if (!C) { $scope.state = "error"; $scope.error = "Cytoscape failed to load."; return; }
       $scope.dark = detectDark();
-      // Size the surface BEFORE (re)laying out so cytoscape frames content into
-      // the correct box.
-      sizeGraph(els.nodes.length);
       // Topology signature: orientation + the ordered node ids. When it's
       // unchanged (a status poll on the same run), we update node data IN PLACE
-      // and skip re-layout/re-fit — otherwise every poll re-fit nudged the zoom.
+      // and skip re-layout/re-fit -- otherwise every poll re-fit nudged the zoom.
       var sig = orientation() + "|" + els.nodes.map(function (n) { return n.data.id; }).join(",");
       try {
         if (!cy) {
+          // Size the surface BEFORE cytoscape reads the container, so the first
+          // frame lands in roughly the right box; fitGraphTop then sets the
+          // final size/zoom/pan from the real post-layout bounding box.
+          sizeGraph(els.nodes.length);
+          // NO `layout` option here: the constructor would run it before the
+          // layoutstop handler below is bound, so the fit-and-top-align never
+          // fired on first render and the graph kept cytoscape's own centred
+          // fit. Bind the handlers first, then run the layout explicitly.
           cy = C({ container: container, elements: els, style: cytoscapeStyle(mode),
-            layout: layoutFor(els), wheelSensitivity: 0.2, minZoom: 0.4, maxZoom: 1.2,
+            wheelSensitivity: 0.2, minZoom: 0.4, maxZoom: 1.2,
           });
           cy.on("tap", "node", onNodeTap);
           cy.on("dragfree", "node", onDragFree);
-          cy.on("layoutstop", clampZoom);
+          cy.on("layoutstop", fitGraphTop);
           $window.__ztpCy = cy; // expose for debugging / e2e node-tap driving
+          cy.layout(layoutFor(els)).run();
           lastLayoutSig = sig;
           startCurrentPulse();
         } else if (sig === lastLayoutSig) {
-          // Same run — refresh status/label/color in place, preserve pan/zoom.
+          // Same run -- refresh status/label/color in place, preserve pan/zoom.
           // BOTH data AND classes must be re-applied: status/color live in data
           // (border-color: data(color)), but the "current" flag + status-*/mode
           // classes live in the class list. Updating only data froze the pulse and
@@ -357,7 +367,7 @@
           // Repaint the status ring explicitly, AFTER re-applying the stylesheet.
           // The sheet maps border-color to data(color), but replacing a node's
           // whole data object doesn't reliably re-run that mapper on the live
-          // cytoscape build — the ring stayed frozen at the first-render color
+          // cytoscape build -- the ring stayed frozen at the first-render color
           // while the poll fetched new queueStatus. A direct per-element style
           // (bypass) always repaints and out-ranks the mapper, so the ring tracks
           // the live status.
@@ -368,6 +378,11 @@
           });
           startCurrentPulse();
         } else {
+          // Topology changed (steps added/removed, or the orientation config
+          // changed) -- re-seed the surface and re-layout. The status-only poll
+          // path above deliberately does NOT resize: it would re-inflate the
+          // surface fitGraphTop had just sized and throw away the user's scroll.
+          sizeGraph(els.nodes.length);
           cy.json({ elements: els });
           cy.style().json(cytoscapeStyle(mode));
           if (cy.resize) cy.resize();
@@ -381,11 +396,52 @@
       }
     }
 
-    // With only a few nodes the layout auto-fit zooms IN and blows the chips up
-    // huge; cap the zoom and re-center so nodes stay a sane chip size.
-    function clampZoom() {
+    var GRAPH_PAD = 16;
+
+    // Fit + TOP-align the graph inside the bounded viewport, and size the surface
+    // to what the layout actually produced.
+    //
+    // Why not the layout's own `fit`: it derives ONE uniform zoom from whichever
+    // axis is tighter and then CENTERS the result in the container. For a TB run
+    // in a narrow column that meant the WIDTH picked the zoom (a 196px card into
+    // a 220px surface -> 0.79), the vertical extent shrank with it, and the
+    // leftover height was split evenly above and below -- live on a 22-step run
+    // that was pan.y 307 against a 367px viewport, i.e. the user scrolled to the
+    // top and saw a whole screen of empty canvas before step 1. Fit also zoomed
+    // IN on short runs, blowing the chips up.
+    //
+    // So: pick the zoom from the axis the viewport actually constrains (a
+    // vertical/grid flow scrolls down, so only its width must fit; a horizontal
+    // flow scrolls sideways, so only its height must), never magnify past 1,
+    // size the surface to the content at that zoom so there is no slack left to
+    // centre into, and pin the flow to the start of the scroll axis.
+    function fitGraphTop() {
       if (!cy) return;
-      if (cy.zoom() > 1.2) { cy.zoom(1.2); cy.center(); }
+      var inner = document.getElementById("ztp-cy");
+      var box = inner && inner.parentElement;   // .ztp-ag__cy viewport
+      if (!inner || !box) return;
+      var bb = cy.elements().boundingBox();
+      if (!bb || !(bb.w > 0) || !(bb.h > 0)) return;
+      var orient = orientation();
+      var widthBound = (orient === "TB" || orient === "BT" || orient === "GRID");
+      var availW = Math.max(1, box.clientWidth - GRAPH_PAD * 2);
+      var availH = Math.max(1, box.clientHeight - GRAPH_PAD * 2);
+      var z = widthBound ? availW / bb.w : availH / bb.h;
+      z = Math.max(0.4, Math.min(1, z));
+      var w = Math.max(availW, bb.w * z) + GRAPH_PAD * 2;
+      var h = Math.max(availH, bb.h * z) + GRAPH_PAD * 2;
+      inner.style.width = Math.round(w) + "px";
+      inner.style.height = Math.round(h) + "px";
+      if (cy.resize) cy.resize();
+      cy.zoom(z);
+      // Start of the scroll axis, centred on the other one. bb.x1/y1 are the
+      // content's own origin (dagre does not start at 0), so subtract them.
+      cy.pan({
+        x: (widthBound ? (w - bb.w * z) / 2 : GRAPH_PAD) - bb.x1 * z,
+        y: (widthBound ? GRAPH_PAD : (h - bb.h * z) / 2) - bb.y1 * z,
+      });
+      box.scrollTop = 0;
+      box.scrollLeft = 0;
     }
 
     var pulseAnims = [];
@@ -404,7 +460,7 @@
       if ($scope.config.blinkCurrent === false) return;
       pulseStopped = false;
       // cytoscape's animation() has NO loop/alternate options (they're silently
-      // ignored — the earlier version played border 5→10 ONCE and froze). Drive a
+      // ignored -- the earlier version played border 5→10 ONCE and froze). Drive a
       // real loop by chaining grow→shrink on each animation's completion promise.
       // Pulse the ring WIDTH only so a Running node keeps its status color while it
       // breathes (a fixed color override buried the status).
@@ -452,7 +508,7 @@
 
     function onDragFree() {
       // Queued-only, LOCAL reorder (visual). Persisting the new step-number order
-      // is a mutating call — OUT OF SCOPE per plan §8; captured here for a
+      // is a mutating call -- OUT OF SCOPE per plan §8; captured here for a
       // future "Save order" action. Nothing is written to the box.
       if ($scope.mode !== "queued" || !cy) return;
       $scope.localOrder = cy.nodes().sort(function (a, b) {

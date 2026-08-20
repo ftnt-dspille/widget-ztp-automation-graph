@@ -14,7 +14,12 @@ const zg = require("../widget/widgetAssets/js/ztpGraph.js");
 const DEVICE = require("../widget/widgetAssets/fixtures/api3/record.json");
 const STEPS = require("../widget/widgetAssets/fixtures/api3/ztpf_device_automation_steps.json");
 
-const CTRL_NAME = "ztpAutomationGraph1033DevCtrl";
+// Derived, not hardcoded: SOAR resolves the controller as `<name><digits>DevCtrl`
+// and `widget bump` rewrites that suffix in the source. Pinning the literal here
+// meant every version bump left the suite injecting a controller that no longer
+// existed.
+const INFO = require("../widget/info.json");
+const CTRL_NAME = INFO.name + INFO.version.replace(/\./g, "") + "DevCtrl";
 const ngModule = window.angular.mock.module; // eslint-disable-line no-undef
 const ngInject = window.angular.mock.inject; // eslint-disable-line no-undef
 
@@ -22,10 +27,10 @@ const ngInject = window.angular.mock.inject; // eslint-disable-line no-undef
 // touches (.on/.json/.style().json/.layout().run/.nodes().forEach/.destroy) and
 // node objects with .animation()/.data()/.position().
 function mockCytoscape(track) {
-  // track.plays counts animation().play() calls — how we assert the current-step
+  // track.plays counts animation().play() calls -- how we assert the current-step
   // pulse fired (or, when blinkCurrent is off, that it did NOT).
   // play() returns a chainable whose .promise("complete") never resolves, so the
-  // grow/shrink loop suspends after the first frame — track.plays counts that the
+  // grow/shrink loop suspends after the first frame -- track.plays counts that the
   // pulse started (or, when blinkCurrent is off, that it did NOT) without spinning.
   const pending = { then: function () { return pending; } };
   const currentNode = {
@@ -35,14 +40,24 @@ function mockCytoscape(track) {
     },
     data: function () {}, position: function () { return 0; },
   };
+  // The graph's post-layout framing (fitGraphTop) reads elements().boundingBox()
+  // and writes zoom/pan, so the mock has to carry a bounding box and record what
+  // was written. track.bbox lets a test pose a specific run shape; layout().run()
+  // fires the real "layoutstop" handler the way cytoscape does.
+  const handlers = {};
   const inst = {
-    on: function () { return this; },
+    on: function (ev, a, b) { handlers[ev] = (typeof a === "function") ? a : b; return this; },
     json: function () { return this; },
     resize: function () { return this; },
     fit: function () { return this; },
+    elements: function () {
+      return { boundingBox: function () { return (track && track.bbox) || { x1: 0, y1: 0, w: 100, h: 100 }; } };
+    },
+    zoom: function (z) { if (z === undefined) return track ? track.zoom : 1; if (track) track.zoom = z; return this; },
+    pan: function (p) { if (p === undefined) return track ? track.pan : { x: 0, y: 0 }; if (track) track.pan = p; return this; },
     getElementById: function () { return { length: 0, data: function () {} }; },
     style: function () { return { json: function () { return {}; } }; },
-    layout: function () { return { run: function () {} }; },
+    layout: function () { return { run: function () { if (handlers.layoutstop) handlers.layoutstop(); } }; },
     nodes: function (sel) {
       // Emulate one ".current" node so startCurrentPulse has something to pulse.
       const list = sel === ".current" ? [currentNode] : [];
@@ -57,7 +72,7 @@ function mockCytoscape(track) {
 function makeController(overrides) {
   let $scope, $timeout, $httpBackend;
   const opened = []; // captured $window.open(url, target) calls
-  const track = { plays: 0 };
+  const track = { plays: 0, zoom: 1, pan: { x: 0, y: 0 } };
   const o = Object.assign({
     config: {},
     record: DEVICE,
@@ -65,6 +80,7 @@ function makeController(overrides) {
     stepsResponse: STEPS,
     rejectSteps: false,
   }, overrides || {});
+  track.bbox = o.bbox; // a test can pose the laid-out run's extent
   ngModule("cybersponse", ($provide) => {
     $provide.value("config", o.config);
     $provide.value("FormEntityService", { get: () => ({ originalData: o.record }) });
@@ -91,11 +107,19 @@ function makeController(overrides) {
 describe("ztpAutomationGraph view controller", () => {
   // renderGraph bails unless the #ztp-cy container (inside its viewport box) is in
   // the DOM. Provide it so the cytoscape path (and the current-step pulse) runs.
+  // jsdom reports 0 for clientWidth/clientHeight, but fitGraphTop sizes the graph
+  // from the viewport box -- so give the box the real widget geometry (the
+  // .ztp-ag__cy viewport at the default 380px graphHeight).
+  function sizeBox(box, w, h) {
+    Object.defineProperty(box, "clientWidth", { value: w, configurable: true });
+    Object.defineProperty(box, "clientHeight", { value: h, configurable: true });
+  }
   beforeEach(() => {
     const box = document.createElement("div");
     const inner = document.createElement("div");
     inner.id = "ztp-cy";
     box.appendChild(inner);
+    sizeBox(box, 272, 367);
     document.body.appendChild(box);
   });
   afterEach(() => { document.body.innerHTML = ""; });
@@ -219,7 +243,7 @@ describe("ztpAutomationGraph view controller", () => {
     $scope.$destroy();
   });
 
-  // Regression: a live poll that ADVANCES the run must repaint the graph — the
+  // Regression: a live poll that ADVANCES the run must repaint the graph -- the
   // status ring color must track the new queueStatus and the "current" highlight
   // must move to the newly-running step. The in-place update path (same topology)
   // previously updated node DATA only, so the class-driven highlight and the
@@ -324,5 +348,47 @@ describe("ztpAutomationGraph view controller", () => {
 
     $scope.$destroy();
     jest.useRealTimers();
+  });
+
+  // REGRESSION (live on 10.99.248.206, device fgt4a, 22 steps, TB + card):
+  // the layout's own `fit` derived the zoom from the WIDTH (a 196px card into a
+  // 220px surface -> 0.79), which shrank the vertical extent, and then CENTRED
+  // the result -- leaving pan.y 307 against a 367px viewport. Scrolled to the
+  // top the user saw a screenful of empty canvas and only the top of step 1.
+  // The flow must start at the top pad, and must never be zoomed out just to
+  // squeeze a card into a column that should have been widened for it.
+  test("a long vertical run is pinned to the top of the viewport, not centred", () => {
+    const { $scope, flush, track } = makeController({
+      config: { orientation: "TB", nodeStyle: "card", graphHeight: 380 },
+      // A 22-step column of cards, as dagre lays it out (note the non-zero
+      // origin -- dagre does not start at 0, and the pan has to subtract it).
+      bbox: { x1: -4.5, y1: -3.5, w: 210, h: 2664 },
+    });
+    flush();
+    expect(track.zoom).toBe(1);                       // not width-crushed
+    expect(track.pan.y).toBeCloseTo(16 + 3.5, 1);     // GRAPH_PAD - bb.y1
+    expect(track.pan.y).toBeLessThan(367);            // step 1 is above the fold
+    $scope.$destroy();
+  });
+
+  test("a short run is never magnified past 1:1", () => {
+    const { $scope, flush, track } = makeController({
+      config: { orientation: "TB", nodeStyle: "card" },
+      bbox: { x1: 0, y1: 0, w: 100, h: 120 },
+    });
+    flush();
+    expect(track.zoom).toBe(1);
+    $scope.$destroy();
+  });
+
+  test("a horizontal run fits on height and starts at the left edge", () => {
+    const { $scope, flush, track } = makeController({
+      config: { orientation: "LR", nodeStyle: "chip" },
+      bbox: { x1: 0, y1: 0, w: 4000, h: 670 },        // taller than the viewport
+    });
+    flush();
+    expect(track.zoom).toBeCloseTo(335 / 670, 2);     // (367 - 32) / bb.h
+    expect(track.pan.x).toBe(16);                     // GRAPH_PAD, left-pinned
+    $scope.$destroy();
   });
 });

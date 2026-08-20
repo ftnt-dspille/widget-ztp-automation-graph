@@ -1,9 +1,9 @@
-<!-- VIEW template. Do NOT put data-ng-controller on the root here — the harness
+<!-- VIEW template. Do NOT put data-ng-controller on the root here -- the harness
      (and SOAR after publish) wraps the widget with its own ng-controller; a
      second one creates a dead parallel scope. See KNOWLEDGEBASE.md §widget gotchas. -->
 <!-- Vendored graph stack. dagre + cytoscape + cytoscape-dagre are bundled into
      ONE file (graph-bundle.js) because FortiSOAR auto-injects widgetAssets JS in
-     PARALLEL and executes each on arrival — NOT document/lexical order — so
+     PARALLEL and executes each on arrival -- NOT document/lexical order -- so
      per-file numeric prefixes can't order three UMD libs. Bundling makes the
      order intrinsic; the bundle's prelude disables window.define (AMD/RequireJS)
      so each UMD lib takes its global branch and attaches window.cytoscape instead
@@ -11,10 +11,10 @@
      ztpGraph.js is the typed pure-logic module (namespace global, no define).
      Path prefix is <name>-<version>/widgetAssets/...; `widget bump` rewrites the
      version segment on a bump (lint `stale-version-ref` flags a mismatch). -->
-<script src="ztpAutomationGraph-1.0.33/widgetAssets/js/graph-bundle.js"></script>
-<script src="ztpAutomationGraph-1.0.33/widgetAssets/js/ztpGraph.js"></script>
+<script src="ztpAutomationGraph-1.0.34/widgetAssets/js/graph-bundle.js"></script>
+<script src="ztpAutomationGraph-1.0.34/widgetAssets/js/ztpGraph.js"></script>
 <style>
-/* Inlined (not <link>) so the harness applies it — Angular $compile does not load
+/* Inlined (not <link>) so the harness applies it -- Angular $compile does not load
    <link> tags in templates, and the harness auto-injects only widgetAssets .js.
    Mirrored in widgetAssets/css/ztpGraph.css for SOAR's <link> path if needed. */
 .ztp-ag { box-sizing: border-box; position: relative; width: 100%; font-family: "Helvetica Neue", Arial, sans-serif; color: #1f2933; }
@@ -40,7 +40,7 @@
    when the run is long instead of running off-screen. Height is set inline from
    config.graphHeight; width is capped to the graph content by the controller. */
 .ztp-ag__cy { position: relative; width: 100%; height: 380px; min-height: 180px; max-width: 100%; overflow: auto; border: 1px solid #e4e7eb; border-radius: 6px; background: #fbfcfd; margin: 0; }
-/* Inner cytoscape surface — sized to the step count by the controller (may exceed
+/* Inner cytoscape surface -- sized to the step count by the controller (may exceed
    the viewport → the viewport scrolls). Transparent so the viewport bg shows. */
 .ztp-ag__cy-inner { width: 100%; height: 100%; }
 .ztp-ag__hint { margin-top: 6px; font-size: 11px; color: #7b8794; font-style: italic; }
@@ -111,7 +111,7 @@
       <div class="ztp-ag__cy" data-ng-style="{ height: graphHeightPx }">
         <div id="ztp-cy" class="ztp-ag__cy-inner"></div>
       </div>
-      <div class="ztp-ag__hint" data-ng-if="mode==='queued'">Drag nodes to reorder (read-only preview — saving order is not yet enabled).</div>
+      <div class="ztp-ag__hint" data-ng-if="mode==='queued'">Drag nodes to reorder (read-only preview -- saving order is not yet enabled).</div>
     </div>
   </div>
 
