@@ -1,5 +1,5 @@
 'use strict';
-// End-to-end test — boots the widget in the harness (headless Chromium) and
+// End-to-end test -- boots the widget in the harness (headless Chromium) and
 // exercises the real DOM. The complement to the jest unit test. Run with:
 //
 //   make test-e2e-widget WIDGET=ztpAutomationGraph   # from the dev-kit root
@@ -36,21 +36,22 @@ test.describe('ztpAutomationGraph', () => {
   let id;
   test.beforeAll(async ({ request }) => { id = await resolveId(request); });
 
-  async function mount(page) {
+  async function mount(page, config) {
     // Serve the canonical step-records collection from the fixture (the harness
     // has no route for filtered collection GETs; without this the request 599s
     // a HERMETIC-MISS and the run fails in globalTeardown).
     await page.route('**/api/3/ztpf_device_automation_steps**', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(STEPS_FIXTURE) }));
-    await page.addInitScript((widgetId) => {
-      localStorage.setItem('harness.widget', widgetId);
+    await page.addInitScript((args) => {
+      localStorage.setItem('harness.widget', args.widgetId);
       localStorage.setItem('harness.ctx', 'viewpanel');
       localStorage.setItem('harness.module', 'ztpf_devices');
       localStorage.setItem('harness.id', 'seed-ztp-device-1');
-      localStorage.setItem('harness:config:' + widgetId, JSON.stringify({}));
-    }, id);
+      localStorage.setItem('harness:config:' + args.widgetId, JSON.stringify(args.config));
+    }, { widgetId: id, config: config || {} });
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await waitForRender(page);
+    await page.waitForFunction(() => window.__ztpCy && window.__ztpCy.nodes().length > 0);
   }
 
   test('mounts and renders the graph with no controller error', async ({ page }) => {
@@ -74,11 +75,15 @@ test.describe('ztpAutomationGraph', () => {
     expect(box.height).toBeGreaterThan(0);
   });
 
-  test('renders the status legend with all 5 queue statuses', async ({ page }) => {
+  test('legend lists the statuses present in the run, in picklist order', async ({ page }) => {
+    // Derived from the run now. The old assertion pinned a hardcoded list of
+    // five, two of which name values that exist in no picklist ("Added", and
+    // "Failed" where the value is "Fail").
     await mount(page);
     const legend = page.getByTestId('ztp-ag-legend');
     await expect(legend).toBeVisible();
-    await expect(legend.locator('.ztp-ag__legend-item')).toHaveCount(5);
+    await expect(legend.locator('.ztp-ag__legend-item')).toHaveText(
+      ['Input Needed', 'Queued', 'Running', 'Complete', 'Fail', 'Cancelled']);
   });
 
   test('does not show the queued reorder hint in running mode', async ({ page }) => {
@@ -89,7 +94,7 @@ test.describe('ztpAutomationGraph', () => {
 
   test('tapping a node opens the step detail modal with an Open button', async ({ page }) => {
     // Stub window.open so the "Open" button records the deep-link instead of
-    // actually navigating a popup to the (real) platform route — which the
+    // actually navigating a popup to the (real) platform route -- which the
     // hermetic tier would flag as an un-snapshotted leak.
     await page.addInitScript(() => {
       window.__opened = [];
@@ -100,7 +105,7 @@ test.describe('ztpAutomationGraph', () => {
     // Cytoscape renders nodes to <canvas>, so there's no DOM node to click.
     // Drive the controller's tap handler through the live cy instance (the
     // controller exposes it as window.__ztpCy) by emitting a 'tap' on the first
-    // node — exactly what a real click dispatches. The handler reads
+    // node -- exactly what a real click dispatches. The handler reads
     // evt.target.data().
     await page.waitForFunction(() => window.__ztpCy && window.__ztpCy.nodes().length > 0);
     await page.evaluate(() => {
@@ -144,5 +149,124 @@ test.describe('ztpAutomationGraph', () => {
     const empty = page.getByTestId('ztp-ag-empty');
     await expect(empty).toBeVisible();
     await expect(empty).toHaveCSS('text-align', 'center');
+  });
+
+  // ── Framing (the 1.0.34 regression) ──────────────────────────────────────
+  // A long vertical run used to be scaled down by the WIDTH and then CENTRED in
+  // an over-tall surface, leaving most of a viewport of dead canvas above the
+  // first step. Live on a 22-step run that was pan.y 307 against a 367px
+  // viewport -- scrolled to the top you saw nothing but empty canvas.
+  test('a vertical run starts at the top of the viewport, not centred', async ({ page }) => {
+    await mount(page, { orientation: 'TB', nodeStyle: 'card', graphHeight: 380 });
+    const framing = await page.evaluate(() => {
+      const cy = window.__ztpCy;
+      const inner = document.getElementById('ztp-cy');
+      const box = inner.parentElement;
+      const ns = cy.nodes().sort((a, b) => (a.data('stepNumber') || 0) - (b.data('stepNumber') || 0));
+      return { panY: cy.pan().y, zoom: cy.zoom(), scrollTop: box.scrollTop,
+               viewH: box.clientHeight, firstY: ns[0].renderedPosition().y };
+    });
+    expect(framing.scrollTop).toBe(0);
+    // Step 1 is visible without scrolling.
+    expect(framing.firstY).toBeLessThan(framing.viewH);
+    // And near the top, not floated into the middle by a centred fit.
+    expect(framing.panY).toBeLessThan(framing.viewH / 3);
+    // Never zoomed out just to squeeze a card into a column we control.
+    expect(framing.zoom).toBe(1);
+  });
+
+  test('a vertical run of cards gets a column wide enough to hold them', async ({ page }) => {
+    await mount(page, { orientation: 'TB', nodeStyle: 'card' });
+    const w = await page.evaluate(() => {
+      const box = document.getElementById('ztp-cy').parentElement;
+      return { box: box.clientWidth, content: window.__ztpCy.elements().boundingBox().w };
+    });
+    // A card is 196px + 8px of border; the old 220px column could not hold one
+    // at 1:1, which is what forced the width-constrained zoom.
+    expect(w.box).toBeGreaterThan(w.content);
+  });
+
+  // ── Zig-zag ──────────────────────────────────────────────────────────────
+  test('zig-zag snakes: odd rows run backwards so steps stay adjacent', async ({ page }) => {
+    await mount(page, { orientation: 'GRID', nodeStyle: 'card' });
+    const pos = await page.evaluate(() => {
+      const cy = window.__ztpCy;
+      return cy.nodes()
+        .sort((a, b) => (a.data('stepNumber') || 0) - (b.data('stepNumber') || 0))
+        .map((n) => ({ s: n.data('stepNumber'), x: Math.round(n.position('x')), y: Math.round(n.position('y')) }));
+    });
+    const rows = [...new Set(pos.map((p) => p.y))];
+    // Consecutive steps are always one stride apart -- a plain row-major grid
+    // sent an edge across the whole panel at every row change.
+    for (let i = 0; i < pos.length - 1; i++) {
+      const dx = Math.abs(pos[i].x - pos[i + 1].x);
+      const dy = Math.abs(pos[i].y - pos[i + 1].y);
+      expect(dx === 0 || dy === 0).toBe(true);
+      expect(dx / 230 + dy / 120).toBeCloseTo(1, 5);
+    }
+    // If it wrapped at all, the second row must start where the first ended.
+    if (rows.length > 1) {
+      const firstRow = pos.filter((p) => p.y === rows[0]);
+      const secondRowHead = pos.find((p) => p.y === rows[1]);
+      expect(secondRowHead.x).toBe(firstRow[firstRow.length - 1].x);
+    }
+  });
+
+  // ── Icons + badges ───────────────────────────────────────────────────────
+  // Nodes are drawn to <canvas>, so there is no DOM element per node. Assert
+  // through cytoscape's resolved style instead: background-image is the composed
+  // data URI, which is the same thing the renderer paints.
+  test('each action-type family gets its own glyph', async ({ page }) => {
+    await mount(page);
+    const byStep = await page.evaluate(() => {
+      const out = {};
+      window.__ztpCy.nodes().forEach((n) => {
+        out[n.data('stepNumber')] = { icon: n.data('icon'), img: n.style('background-image') };
+      });
+      return out;
+    });
+    // The fixture's latest run group spans every family.
+    expect(byStep[1].icon).toBe('configdb');   // FortiManager DeviceDB
+    expect(byStep[3].icon).toBe('api');        // FortiManager Proxy API
+    expect(byStep[4].icon).toBe('cli');        // FortiManager Remote CLI
+    expect(byStep[5].icon).toBe('firmware');   // Upgrade Device Firmware
+    expect(byStep[6].icon).toBe('analysis');   // ZTPF Diff Step Output
+    expect(byStep[7].icon).toBe('control');    // ZTPF Wait for Condition
+    // ...and each family actually paints a DIFFERENT image. Keying the icon on
+    // category meant every FortiManager step shared one glyph.
+    const imgs = [1, 3, 4, 5, 6, 7].map((k) => byStep[k].img);
+    expect(new Set(imgs).size).toBe(6);
+  });
+
+  test('Input Needed, Fail and Cancelled paint a badge into the glyph', async ({ page }) => {
+    await mount(page);
+    const byStep = await page.evaluate(() => {
+      const out = {};
+      window.__ztpCy.nodes().forEach((n) => {
+        out[n.data('stepNumber')] = { badge: n.data('badge'), img: n.style('background-image') };
+      });
+      return out;
+    });
+    expect(byStep[2].badge).toBe('fail');
+    expect(byStep[4].badge).toBe('cancelled');
+    expect(byStep[5].badge).toBe('attention');
+    expect(byStep[1].badge).toBe('');
+    // The badge colour is encoded in the composed data URI, so this proves the
+    // badge reached the painted image and not just the node data.
+    expect(decodeURIComponent(byStep[2].img)).toContain('#ff0000');
+    expect(decodeURIComponent(byStep[4].img)).toContain('#808080');
+    expect(decodeURIComponent(byStep[5].img)).toContain('#b1ae06');
+    // Two steps in the same family with different badges paint differently.
+    expect(byStep[1].img).not.toBe(byStep[2].img);
+  });
+
+  test('a failed step is terminal: the pulse does not stick to it', async ({ page }) => {
+    // isTerminal tested for "Failed" while the picklist value is "Fail", so a
+    // failed step never counted as finished -- currentStep() kept returning it
+    // and the widget polled a dead run forever.
+    await mount(page);
+    const cur = await page.evaluate(() => window.__ztpCy.nodes()
+      .filter((n) => n.data('isCurrent')).map((n) => n.data('stepNumber')));
+    expect(cur).toEqual([6]);   // the Running step, not the Fail at step 2
   });
 });
