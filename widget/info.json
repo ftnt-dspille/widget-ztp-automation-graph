@@ -2,9 +2,9 @@
   "name": "ztpAutomationGraph",
   "title": "ZTP Automation Step Graph",
   "subTitle": "Directed graph of a ZTP device's automation-step run-group, with live status and deep links.",
-  "version": "1.0.33",
+  "version": "1.0.37",
   "published_date": 1748908800,
-  "releaseNotes": "Initial: directed step graph ordered by step number, live queueStatus polling, step-type icons (FortiManager/Playbook/...), glowing current step, click-to-deep-link, queued reorderable view.",
+  "releaseNotes": "Step status and step icons now match what the box actually ships. All nine ztpfDeviceStepStatus values are modelled (New, Preparing, Input Needed, Ready, Queued, Running, Complete, Fail, Cancelled) -- the old table named five, two of which exist in no picklist, and tested for 'Failed' where the value is 'Fail', so a failed step never counted as finished and the widget polled a dead run forever. Icons are keyed on action type rather than category, in six families (cli / api / configdb / firmware / analysis / control), so Remote CLI, Proxy API, DeviceDB and firmware steps no longer share one glyph. Input Needed, Fail and Cancelled carry a badge on the node, the run badge gains blocked/failed states, and the legend is built from the run instead of a hardcoded list that contradicted the node colours.",
   "development": true,
   "metadata": {
     "description": "Renders a Cytoscape.js node graph of a ZTP device's automation-step run-group (ztpf_device_automation_steps), ordered by step number ascending. Nodes are colored by live queueStatus (Added/Queued/Running/Complete/Failed) using FortiSOAR's own picklist colors, carry an icon by step type (FortiManager -> fmg, Playbook -> playbook, ...), and the currently-running step glows/blinks. Clicking a node opens its step record. While a run is queued (not yet running) the nodes are drag-to-reorder. Polls the step records for live updates.",

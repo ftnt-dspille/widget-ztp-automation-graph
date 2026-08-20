@@ -32,7 +32,7 @@ declare namespace ztpGraph {
             } | null;
         } | null;
     }
-    /** The ztpf_devices.ztpfArtifact summary (latest run-group, STALE — id only). */
+    /** The ztpf_devices.ztpfArtifact summary (latest run-group, STALE -- id only). */
     interface ZtpfArtifact {
         steps?: Array<{
             id?: number;
@@ -49,15 +49,29 @@ declare namespace ztpGraph {
         ztfGroup?: string | null;
         total_steps?: number | null;
     }
-    type GraphMode = "empty" | "queued" | "running" | "completed";
-    type StepIcon = "fmg" | "playbook" | "fortisoar" | "ztpf" | "generic";
+    type GraphMode = "empty" | "queued" | "blocked" | "running" | "failed" | "completed";
+    /** Icon families. One glyph per family of ztpfActionType, NOT per category:
+     *  keying on category drew the same document icon for all seven FortiManager
+     *  action types actually in use (Remote CLI, Proxy API, DeviceDB, JSON RPC,
+     *  Install Device Config, Upgrade Device Firmware, Upgrade Preflight). */
+    type StepIcon = "cli" | "api" | "configdb" | "firmware" | "analysis" | "control" | "generic";
+    /** Attention badge overlaid on the step icon, for the states a run can sit in
+     *  that a colour alone does not communicate. "" = no badge. */
+    type StepBadge = "" | "attention" | "fail" | "cancelled";
     interface StatusInfo {
         value: string;
         color: string;
         order: number;
+        /** Reached an end state -- nothing more will happen to this step. */
         isTerminal: boolean;
         isRunning: boolean;
+        /** Not started yet: everything from New through Queued. */
         isQueued: boolean;
+        /** Waiting on a human (Input Needed) -- the run cannot proceed unattended. */
+        isBlocked: boolean;
+        /** Ended badly (Fail) as opposed to Complete/Cancelled. */
+        isFailed: boolean;
+        badge: StepBadge;
     }
     interface NodeData {
         id: string;
@@ -66,8 +80,10 @@ declare namespace ztpGraph {
         status: string;
         color: string;
         icon: StepIcon;
+        badge: StepBadge;
         isCurrent: boolean;
         isTerminal: boolean;
+        isBlocked: boolean;
         recordId: string;
         tooltip: string;
         name: string;
@@ -95,6 +111,17 @@ declare namespace ztpGraph {
         currentId?: string | null;
         stepModule?: string;
     }
+    /** The ztpfDeviceStepStatus picklist, in picklist order, with the colours the
+     *  box actually ships. Used only as a FALLBACK -- a step's own queueStatus
+     *  object carries its colour and orderIndex, and that always wins.
+     *
+     *  The previous table modelled five states, two of which do not exist:
+     *  "Added" is in no picklist, and the failure value is "Fail", not "Failed".
+     *  Four real states were missing entirely (New, Preparing, Input Needed,
+     *  Ready), as was Cancelled -- together 80 of the 300 step records on the lab
+     *  box. The spelling miss was not cosmetic: isTerminal tested for "Failed",
+     *  so a failed step never counted as finished, currentStep() pinned the pulse
+     *  to it forever and the run never left "running". */
     const QUEUE_STATUS: {
         [value: string]: {
             color: string;
@@ -115,8 +142,9 @@ declare namespace ztpGraph {
         category: string;
         type: string;
     };
-    /** Map a step to its graph icon. Playbook type wins; else category drives. */
     function stepIcon(step: AutomationStep): StepIcon;
+    /** Which badge, if any, this step's status should overlay on its icon. */
+    function stepBadge(step: AutomationStep): StepBadge;
     /** Sort a copy ascending by stepNumber (stable; missing stepNumber sorts last). */
     function sortByStepNumber(steps: AutomationStep[]): AutomationStep[];
     /** Extract the run-group name of the latest run from the device artifact. */

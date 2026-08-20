@@ -14,7 +14,12 @@ const zg = require("../widget/widgetAssets/js/ztpGraph.js");
 const DEVICE = require("../widget/widgetAssets/fixtures/api3/record.json");
 const STEPS = require("../widget/widgetAssets/fixtures/api3/ztpf_device_automation_steps.json");
 
-const CTRL_NAME = "ztpAutomationGraph1033DevCtrl";
+// Derived, not hardcoded: SOAR resolves the controller as `<name><digits>DevCtrl`
+// and `widget bump` rewrites that suffix in the source. Pinning the literal here
+// meant every version bump left the suite injecting a controller that no longer
+// existed.
+const INFO = require("../widget/info.json");
+const CTRL_NAME = INFO.name + INFO.version.replace(/\./g, "") + "DevCtrl";
 const ngModule = window.angular.mock.module; // eslint-disable-line no-undef
 const ngInject = window.angular.mock.inject; // eslint-disable-line no-undef
 
@@ -22,10 +27,10 @@ const ngInject = window.angular.mock.inject; // eslint-disable-line no-undef
 // touches (.on/.json/.style().json/.layout().run/.nodes().forEach/.destroy) and
 // node objects with .animation()/.data()/.position().
 function mockCytoscape(track) {
-  // track.plays counts animation().play() calls — how we assert the current-step
+  // track.plays counts animation().play() calls -- how we assert the current-step
   // pulse fired (or, when blinkCurrent is off, that it did NOT).
   // play() returns a chainable whose .promise("complete") never resolves, so the
-  // grow/shrink loop suspends after the first frame — track.plays counts that the
+  // grow/shrink loop suspends after the first frame -- track.plays counts that the
   // pulse started (or, when blinkCurrent is off, that it did NOT) without spinning.
   const pending = { then: function () { return pending; } };
   const currentNode = {
@@ -35,14 +40,24 @@ function mockCytoscape(track) {
     },
     data: function () {}, position: function () { return 0; },
   };
+  // The graph's post-layout framing (fitGraphTop) reads elements().boundingBox()
+  // and writes zoom/pan, so the mock has to carry a bounding box and record what
+  // was written. track.bbox lets a test pose a specific run shape; layout().run()
+  // fires the real "layoutstop" handler the way cytoscape does.
+  const handlers = {};
   const inst = {
-    on: function () { return this; },
+    on: function (ev, a, b) { handlers[ev] = (typeof a === "function") ? a : b; return this; },
     json: function () { return this; },
     resize: function () { return this; },
     fit: function () { return this; },
+    elements: function () {
+      return { boundingBox: function () { return (track && track.bbox) || { x1: 0, y1: 0, w: 100, h: 100 }; } };
+    },
+    zoom: function (z) { if (z === undefined) return track ? track.zoom : 1; if (track) track.zoom = z; return this; },
+    pan: function (p) { if (p === undefined) return track ? track.pan : { x: 0, y: 0 }; if (track) track.pan = p; return this; },
     getElementById: function () { return { length: 0, data: function () {} }; },
     style: function () { return { json: function () { return {}; } }; },
-    layout: function () { return { run: function () {} }; },
+    layout: function (opts) { if (track) track.layout = opts; return { run: function () { if (handlers.layoutstop) handlers.layoutstop(); } }; },
     nodes: function (sel) {
       // Emulate one ".current" node so startCurrentPulse has something to pulse.
       const list = sel === ".current" ? [currentNode] : [];
@@ -57,7 +72,7 @@ function mockCytoscape(track) {
 function makeController(overrides) {
   let $scope, $timeout, $httpBackend;
   const opened = []; // captured $window.open(url, target) calls
-  const track = { plays: 0 };
+  const track = { plays: 0, zoom: 1, pan: { x: 0, y: 0 } };
   const o = Object.assign({
     config: {},
     record: DEVICE,
@@ -65,6 +80,7 @@ function makeController(overrides) {
     stepsResponse: STEPS,
     rejectSteps: false,
   }, overrides || {});
+  track.bbox = o.bbox; // a test can pose the laid-out run's extent
   ngModule("cybersponse", ($provide) => {
     $provide.value("config", o.config);
     $provide.value("FormEntityService", { get: () => ({ originalData: o.record }) });
@@ -88,15 +104,48 @@ function makeController(overrides) {
   return { $scope, $timeout, opened, track, flush: () => { $httpBackend.flush(); $timeout.flush(); } };
 }
 
+// A synthetic run of n steps. Node ids come straight from each step's uuid
+// (ztpGraph.toElements), so a test can address positions by name.
+function makeSteps(n) {
+  const member = [];
+  for (let i = 1; i <= n; i++) {
+    member.push({
+      "@id": `/api/3/ztpf_device_automation_steps/s${i}`, "@type": "ZtpfDeviceAutomationStep",
+      uuid: `s${i}`, id: i, stepNumber: i, name: `Step ${i}`, stepDone: false,
+      queueStatus: { "@id": "/api/3/picklists/qs-queued", "@type": "Picklist", itemValue: "Queued", color: "#b517ef" },
+    });
+  }
+  return { "hydra:member": member, "hydra:totalItems": n };
+}
+
 describe("ztpAutomationGraph view controller", () => {
   // renderGraph bails unless the #ztp-cy container (inside its viewport box) is in
   // the DOM. Provide it so the cytoscape path (and the current-step pulse) runs.
+  // jsdom reports 0 for clientWidth/clientHeight, but fitGraphTop sizes the graph
+  // from the viewport box -- so give the box the real widget geometry (the
+  // .ztp-ag__cy viewport at the default 380px graphHeight).
+  function sizeBox(box, w, h) {
+    Object.defineProperty(box, "clientWidth", { value: w, configurable: true });
+    Object.defineProperty(box, "clientHeight", { value: h, configurable: true });
+  }
+  // availWidth() reads the box's PARENT (.ztp-ag__graph-wrap), which is what the
+  // widget is actually allowed to use. On the box that is a col-lg-12 row --
+  // 2265px measured live -- so default to something panel-sized rather than the
+  // 211px the widget used to pin itself to.
+  let host;
+  function setPanelWidth(w) {
+    Object.defineProperty(host, "clientWidth", { value: w, configurable: true });
+  }
   beforeEach(() => {
+    host = document.createElement("div");
     const box = document.createElement("div");
     const inner = document.createElement("div");
     inner.id = "ztp-cy";
     box.appendChild(inner);
-    document.body.appendChild(box);
+    host.appendChild(box);
+    sizeBox(box, 272, 367);
+    setPanelWidth(2265);
+    document.body.appendChild(host);
   });
   afterEach(() => { document.body.innerHTML = ""; });
 
@@ -219,7 +268,7 @@ describe("ztpAutomationGraph view controller", () => {
     $scope.$destroy();
   });
 
-  // Regression: a live poll that ADVANCES the run must repaint the graph — the
+  // Regression: a live poll that ADVANCES the run must repaint the graph -- the
   // status ring color must track the new queueStatus and the "current" highlight
   // must move to the newly-running step. The in-place update path (same topology)
   // previously updated node DATA only, so the class-driven highlight and the
@@ -324,5 +373,119 @@ describe("ztpAutomationGraph view controller", () => {
 
     $scope.$destroy();
     jest.useRealTimers();
+  });
+
+  // REGRESSION (live on 10.99.248.206, device fgt4a, 22 steps, TB + card):
+  // the layout's own `fit` derived the zoom from the WIDTH (a 196px card into a
+  // 220px surface -> 0.79), which shrank the vertical extent, and then CENTRED
+  // the result -- leaving pan.y 307 against a 367px viewport. Scrolled to the
+  // top the user saw a screenful of empty canvas and only the top of step 1.
+  // The flow must start at the top pad, and must never be zoomed out just to
+  // squeeze a card into a column that should have been widened for it.
+  test("a long vertical run is pinned to the top of the viewport, not centred", () => {
+    const { $scope, flush, track } = makeController({
+      config: { orientation: "TB", nodeStyle: "card", graphHeight: 380 },
+      // A 22-step column of cards, as dagre lays it out (note the non-zero
+      // origin -- dagre does not start at 0, and the pan has to subtract it).
+      bbox: { x1: -4.5, y1: -3.5, w: 210, h: 2664 },
+    });
+    flush();
+    expect(track.zoom).toBe(1);                       // not width-crushed
+    expect(track.pan.y).toBeCloseTo(16 + 3.5, 1);     // GRAPH_PAD - bb.y1
+    expect(track.pan.y).toBeLessThan(367);            // step 1 is above the fold
+    $scope.$destroy();
+  });
+
+  test("a short run is never magnified past 1:1", () => {
+    const { $scope, flush, track } = makeController({
+      config: { orientation: "TB", nodeStyle: "card" },
+      bbox: { x1: 0, y1: 0, w: 100, h: 120 },
+    });
+    flush();
+    expect(track.zoom).toBe(1);
+    $scope.$destroy();
+  });
+
+  test("a horizontal run fits on height and starts at the left edge", () => {
+    const { $scope, flush, track } = makeController({
+      config: { orientation: "LR", nodeStyle: "chip" },
+      bbox: { x1: 0, y1: 0, w: 4000, h: 670 },        // taller than the viewport
+    });
+    flush();
+    expect(track.zoom).toBeCloseTo(335 / 670, 2);     // (367 - 32) / bb.h
+    expect(track.pan.x).toBe(16);                     // GRAPH_PAD, left-pinned
+    $scope.$destroy();
+  });
+
+  // The zig-zag used to be cytoscape's `grid` at ceil(sqrt(n)) columns: a square
+  // regardless of the panel, filled strictly row-major -- so the last step of a
+  // row connected back to the first step of the next with an edge across the
+  // whole width, which reads as a grid but not as a flow. It is now a preset
+  // snake whose column count comes from the width the widget actually has.
+  describe("zig-zag (GRID)", () => {
+    function gridPositions(n, panelWidth) {
+      const ctl = makeController({
+        config: { orientation: "GRID", nodeStyle: "card" },
+        stepsResponse: makeSteps(n),
+        // No ztpfArtifact: the synthetic steps carry no run group, so leaving the
+        // real fixture's artifact in place would filter every one of them out.
+        record: { name: "grid-dev", uuid: "grid-dev" },
+      });
+      if (panelWidth != null) setPanelWidth(panelWidth);
+      ctl.flush();
+      const at = (i) => ctl.track.layout.positions({ id: () => `s${i}` });
+      return { ctl, at, layout: ctl.track.layout };
+    }
+
+    test("snakes: odd rows run backwards, so consecutive steps stay adjacent", () => {
+      // 2265px panel / 230px card stride -> 9 columns.
+      const { ctl, at, layout } = gridPositions(22);
+      expect(layout.name).toBe("preset");
+      expect(at(1)).toEqual({ x: 0, y: 0 });            // row 0 starts at the left
+      expect(at(9)).toEqual({ x: 8 * 230, y: 0 });      // ...and ends at column 8
+      expect(at(10)).toEqual({ x: 8 * 230, y: 120 });   // row 1 drops straight down
+      expect(at(11)).toEqual({ x: 7 * 230, y: 120 });   // ...then runs back leftwards
+      expect(at(18)).toEqual({ x: 0, y: 120 });         // row 1 ends at the left
+      expect(at(19)).toEqual({ x: 0, y: 240 });         // row 2 drops straight down
+      // Every step is one stride from the next -- that is what "flow" means here.
+      for (let i = 1; i < 22; i++) {
+        const a = at(i), b = at(i + 1);
+        const d = Math.abs(a.x - b.x) / 230 + Math.abs(a.y - b.y) / 120;
+        expect(d).toBe(1);
+      }
+      ctl.$scope.$destroy();
+    });
+
+    // angular-mocks allows ONE injector per test, so each panel width gets its
+    // own test rather than several controllers in one block.
+    test("a wide panel wraps at its own column count, not sqrt(n)", () => {
+      // sqrt(22) would say 5 columns however wide the panel is; 2265px of card
+      // strides is 9, so step 10 is the one that wraps.
+      const { ctl, at } = gridPositions(22, 2265);
+      expect(at(9).y).toBe(0);
+      expect(at(10).y).toBe(120);
+      ctl.$scope.$destroy();
+    });
+
+    test("a narrow panel wraps sooner", () => {
+      const { ctl, at } = gridPositions(22, 720);   // (720-32)/230 -> 2 columns
+      expect(at(2)).toEqual({ x: 230, y: 0 });
+      expect(at(3)).toEqual({ x: 230, y: 120 });    // wraps after 2, snaking back
+      ctl.$scope.$destroy();
+    });
+
+    test("never fewer than one column, even narrower than a single card", () => {
+      const { ctl, at } = gridPositions(3, 120);
+      expect(at(1)).toEqual({ x: 0, y: 0 });
+      expect(at(2)).toEqual({ x: 0, y: 120 });      // single column, stacks
+      ctl.$scope.$destroy();
+    });
+
+    test("never more columns than steps", () => {
+      const { ctl, at } = gridPositions(2, 2265);   // 9 cols available, 2 steps
+      expect(at(1)).toEqual({ x: 0, y: 0 });
+      expect(at(2)).toEqual({ x: 230, y: 0 });      // one row, no wrap
+      ctl.$scope.$destroy();
+    });
   });
 });

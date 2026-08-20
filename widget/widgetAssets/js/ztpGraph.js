@@ -10,7 +10,7 @@
  * is also require()-able by the jest unit tests. Pure + side-effect-free so the
  * tests run headless with no DOM/cytoscape.
  *
- * Field names + picklist values confirmed live against an 8.0 box — see the
+ * Field names + picklist values confirmed live against an 8.0 box -- see the
  * memory note `ztp-device-automation-steps-schema`. Do NOT trust the stale
  * `ztpf_devices.ztpfArtifact.steps[].ztpf_status` summary; read canonical
  * `queueStatus` from the fetched step records.
@@ -20,14 +20,37 @@ var ztpGraph;
 (function (ztpGraph) {
     /* ---------- model types ---------- */
     /* ---------- constants (official queueStatus picklist, live-confirmed) ---------- */
+    /** The ztpfDeviceStepStatus picklist, in picklist order, with the colours the
+     *  box actually ships. Used only as a FALLBACK -- a step's own queueStatus
+     *  object carries its colour and orderIndex, and that always wins.
+     *
+     *  The previous table modelled five states, two of which do not exist:
+     *  "Added" is in no picklist, and the failure value is "Fail", not "Failed".
+     *  Four real states were missing entirely (New, Preparing, Input Needed,
+     *  Ready), as was Cancelled -- together 80 of the 300 step records on the lab
+     *  box. The spelling miss was not cosmetic: isTerminal tested for "Failed",
+     *  so a failed step never counted as finished, currentStep() pinned the pulse
+     *  to it forever and the run never left "running". */
     ztpGraph.QUEUE_STATUS = {
-        Added: { color: "#411cdd", order: 0 },
-        Queued: { color: "#b517ef", order: 1 },
-        Running: { color: "#e6e817", order: 2 },
-        Complete: { color: "#48f209", order: 3 },
-        Failed: { color: "#ea0707", order: 4 },
+        "New": { color: "#b6a6b4", order: 0 },
+        "Preparing": { color: "#e91784", order: 1 },
+        "Input Needed": { color: "#b1ae06", order: 2 },
+        "Ready": { color: "#0e12f6", order: 3 },
+        "Queued": { color: "#b517ef", order: 4 },
+        "Running": { color: "#07b7f6", order: 5 },
+        "Complete": { color: "#34ca46", order: 6 },
+        "Fail": { color: "#ff0000", order: 7 },
+        "Cancelled": { color: "#808080", order: 8 },
     };
-    var DEFAULT_COLOR = "#9aa0a6"; // unknown status — neutral grey
+    /** States a step can be in before it has started. */
+    var PENDING_STATES = {
+        "New": true, "Preparing": true, "Input Needed": true, "Ready": true, "Queued": true,
+    };
+    /** States a step can be in once nothing more will happen to it. */
+    var TERMINAL_STATES = {
+        "Complete": true, "Fail": true, "Cancelled": true,
+    };
+    var DEFAULT_COLOR = "#9aa0a6"; // unknown status -- neutral grey
     var DEFAULT_ORDER = 99;
     /* ---------- helpers ---------- */
     /** Unwrap a picklist object (or pass through a bare string) to its itemValue. */
@@ -75,13 +98,18 @@ var ztpGraph;
             color = DEFAULT_COLOR;
         if (order === undefined)
             order = DEFAULT_ORDER;
+        var blocked = value === "Input Needed";
+        var failed = value === "Fail";
         return {
             value: value,
             color: color,
             order: order,
-            isTerminal: value === "Complete" || value === "Failed",
+            isTerminal: TERMINAL_STATES[value] === true,
             isRunning: value === "Running",
-            isQueued: value === "Added" || value === "Queued",
+            isQueued: PENDING_STATES[value] === true,
+            isBlocked: blocked,
+            isFailed: failed,
+            badge: blocked ? "attention" : failed ? "fail" : value === "Cancelled" ? "cancelled" : "",
         };
     }
     ztpGraph.statusInfo = statusInfo;
@@ -95,19 +123,53 @@ var ztpGraph;
     }
     ztpGraph.parseTriggerKey = parseTriggerKey;
     /** Map a step to its graph icon. Playbook type wins; else category drives. */
+    /** ztpfActionType -> icon family. Grouped rather than one glyph per type:
+     *  20 glyphs would not stay distinguishable at 26px, and the types within a
+     *  family do the same KIND of work, which is what the icon is for. Types with
+     *  no entry fall through to the category default below. */
+    var ICON_FAMILY = {
+        "Remote CLI": "cli",
+        "Remote TCL": "cli",
+        "Proxy API": "api",
+        "JSON RPC": "api",
+        "DeviceDB": "configdb",
+        "PolicyDB": "configdb",
+        "Install Device Config": "configdb",
+        "Install Policy Package": "configdb",
+        "Reinstall Policy Package": "configdb",
+        "Refresh Device": "configdb",
+        "Authorize Device": "configdb",
+        "Provisioning CLI Teamplate": "configdb", // sic -- the shipped picklist spelling
+        "Provisioning Jinja Teamplate": "configdb", // sic
+        "Upgrade Device Firmware": "firmware",
+        "Upgrade Preflight": "firmware",
+        "Diff Step Output": "analysis",
+        "Validate Step Output": "analysis",
+        "Report": "analysis",
+        "Wait for Condition": "control",
+        "Playbook": "control",
+    };
     function stepIcon(step) {
         var parsed = parseTriggerKey(step);
-        if (parsed.type === "Playbook")
-            return "playbook";
+        var byType = ICON_FAMILY[parsed.type];
+        if (byType)
+            return byType;
+        // Unknown/absent action type: fall back to something category-shaped rather
+        // than a bare dot, so a newly-added type still reads as roughly the right kind.
         if (parsed.category === "FortiManager")
-            return "fmg";
-        if (parsed.category === "FortiSOAR")
-            return "fortisoar";
+            return "configdb";
         if (parsed.category === "ZTPF")
-            return "ztpf";
+            return "analysis";
+        if (parsed.category === "FortiSOAR")
+            return "control";
         return "generic";
     }
     ztpGraph.stepIcon = stepIcon;
+    /** Which badge, if any, this step's status should overlay on its icon. */
+    function stepBadge(step) {
+        return statusInfo(step).badge;
+    }
+    ztpGraph.stepBadge = stepBadge;
     /** Sort a copy ascending by stepNumber (stable; missing stepNumber sorts last). */
     function sortByStepNumber(steps) {
         var key = function (s) {
@@ -137,7 +199,7 @@ var ztpGraph;
             for (var i = 0; i < steps.length; i++) {
                 var nm = runGroupName(steps[i]);
                 if (nm && nm > newest)
-                    newest = nm; // ztpf-<epoch> — lexical = chronological
+                    newest = nm; // ztpf-<epoch> -- lexical = chronological
             }
             target = newest;
         }
@@ -152,19 +214,38 @@ var ztpGraph;
     function deriveGraphMode(steps, ztpfRunning) {
         if (!steps || !steps.length)
             return "empty";
-        var hasRunning = false, allQueued = true;
+        var hasRunning = false, hasBlocked = false, hasFailed = false;
+        var allPending = true, allTerminal = true;
         for (var i = 0; i < steps.length; i++) {
             var si = statusInfo(steps[i]);
             if (si.isRunning)
                 hasRunning = true;
+            if (si.isBlocked)
+                hasBlocked = true;
+            if (si.isFailed)
+                hasFailed = true;
             if (!si.isQueued)
-                allQueued = false;
+                allPending = false;
+            if (!si.isTerminal)
+                allTerminal = false;
         }
         if (hasRunning || ztpfRunning)
             return "running";
-        if (allQueued)
+        // Parked on Input Needed. Previously this fell through to "queued", because
+        // Input Needed counts as not-yet-started -- so a run waiting on a human was
+        // indistinguishable from one merely sitting in the queue.
+        if (hasBlocked)
+            return "blocked";
+        if (allPending)
             return "queued";
-        return "completed";
+        // "failed"/"completed" require EVERY step to have reached an end state.
+        // A run with a failed step but others still pending is not finished: ZTPf2's
+        // on-failure behaviour is to carry on (guide 7b, "NO decision -- always
+        // continues"), so calling it failed here would stop the widget polling a run
+        // that is still advancing.
+        if (allTerminal)
+            return hasFailed ? "failed" : "completed";
+        return "running";
     }
     ztpGraph.deriveGraphMode = deriveGraphMode;
     /** The "current" step = the Running one; else the first non-terminal by order;
@@ -248,10 +329,17 @@ var ztpGraph;
             // style) so they don't overflow the canvas.
             var stepName = (s.name == null ? "" : String(s.name)).trim();
             var label = stepName ? (labelNum + ". " + stepName) : ("Step " + labelNum);
-            var classes = [si.value ? "status-" + si.value.toLowerCase() : "status-unknown",
-                "icon-" + stepIcon(s), mode];
+            // Slugify: "Input Needed" would otherwise emit the class "status-input
+            // needed", and a space inside a cytoscape class string silently splits it
+            // into two bogus classes.
+            var statusSlug = si.value ? si.value.toLowerCase().replace(/[^a-z0-9]+/g, "-") : "unknown";
+            var classes = ["status-" + statusSlug, "icon-" + stepIcon(s), mode];
             if (isCur)
                 classes.push("current");
+            if (si.isBlocked)
+                classes.push("blocked");
+            if (si.badge)
+                classes.push("badged");
             nodes.push({
                 data: {
                     id: id,
@@ -260,8 +348,10 @@ var ztpGraph;
                     status: si.value || "unknown",
                     color: si.color,
                     icon: stepIcon(s),
+                    badge: si.badge,
                     isCurrent: isCur,
                     isTerminal: si.isTerminal,
+                    isBlocked: si.isBlocked,
                     recordId: id,
                     tooltip: nodeTooltip(s),
                     name: stepName,
