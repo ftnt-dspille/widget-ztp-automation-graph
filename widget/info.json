@@ -2,9 +2,9 @@
   "name": "ztpAutomationGraph",
   "title": "ZTP Automation Step Graph",
   "subTitle": "Directed graph of a ZTP device's automation-step run-group, with live status and deep links.",
-  "version": "1.0.34",
+  "version": "1.0.35",
   "published_date": 1748908800,
-  "releaseNotes": "Fix: a long vertical run rendered as an empty column. The layout's own fit derived the zoom from the width and then centred the result, leaving most of a viewport of dead canvas above step 1; the graph is now fitted on the axis the viewport constrains, sized to its real post-layout extent, and pinned to the top. Card nodes also get a column wide enough to hold them (280px, was 220px -- narrower than the one used for the smaller chip nodes).",
+  "releaseNotes": "Zig-zag (GRID) is a real snake, and the graph uses the width it actually has. Columns now come from the measured panel width instead of ceil(sqrt(n)), and odd rows run backwards so consecutive steps stay adjacent -- the old row-major grid sent an edge across the whole panel at every row change. Nothing previously measured the panel at all: every branch sized the box from a hardcoded per-step stride, so a graph on a full-width row pinned itself to ~210px of 2265px available.",
   "development": true,
   "metadata": {
     "description": "Renders a Cytoscape.js node graph of a ZTP device's automation-step run-group (ztpf_device_automation_steps), ordered by step number ascending. Nodes are colored by live queueStatus (Added/Queued/Running/Complete/Failed) using FortiSOAR's own picklist colors, carry an icon by step type (FortiManager -> fmg, Playbook -> playbook, ...), and the currently-running step glows/blinks. Clicking a node opens its step record. While a run is queued (not yet running) the nodes are drag-to-reorder. Polls the step records for live updates.",

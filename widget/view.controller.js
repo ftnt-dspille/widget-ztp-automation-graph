@@ -4,7 +4,7 @@
    Copyright end */
 // @ts-check
 // VIEW controller. Harness/SOAR resolves the name as `<name><ver>DevCtrl`
-// (ztpAutomationGraph1034DevCtrl); `widget bump` rewrites that suffix -- never
+// (ztpAutomationGraph1035DevCtrl); `widget bump` rewrites that suffix -- never
 // hand-edit it. See KNOWLEDGEBASE.md + plans/sorted-foraging-clarke.md.
 //
 // Mapping rules + the data model live in the typed module widgetAssets/js/
@@ -18,9 +18,9 @@
   "use strict";
   angular
     .module("cybersponse")
-    .controller("ztpAutomationGraph1034DevCtrl", ztpAutomationGraph1034DevCtrl);
+    .controller("ztpAutomationGraph1035DevCtrl", ztpAutomationGraph1035DevCtrl);
 
-  ztpAutomationGraph1034DevCtrl.$inject = [
+  ztpAutomationGraph1035DevCtrl.$inject = [
     "$scope", "config", "$state", "FormEntityService",
     "$http", "$window", "$timeout",
   ];
@@ -28,7 +28,7 @@
   /** @param {object} $scope @param {object} config @param {object} $state
    *  @param {object} FormEntityService @param {object} $http
    *  @param {object} $window @param {object} $timeout */
-  function ztpAutomationGraph1034DevCtrl($scope, config, $state, FormEntityService,
+  function ztpAutomationGraph1035DevCtrl($scope, config, $state, FormEntityService,
                                         $http, $window, $timeout) {
     var zg = $window.ztpGraph;
     var STEP_MODULE = "ztpf_device_automation_steps";
@@ -236,6 +236,41 @@
       return (o === "RL" || o === "TB" || o === "BT" || o === "GRID") ? o : "LR";
     }
 
+    // How much width the graph is actually allowed to use. Measured from the
+    // viewport box's PARENT (.ztp-ag__graph-wrap, a plain block that always
+    // spans the column) -- the box itself carries an inline width we set, so
+    // reading it would just echo our own last guess back at us.
+    //
+    // Nothing used to measure this at all: every branch of sizeGraph derived
+    // the box width from a hardcoded per-step stride, so on a col-lg-12 row
+    // with 2265px available the graph pinned itself to 211px.
+    function availWidth() {
+      var inner = document.getElementById("ztp-cy");
+      var box = inner && inner.parentElement;
+      var host = box && box.parentElement;
+      return (host && host.clientWidth) || (box && box.clientWidth) || 0;
+    }
+
+    // Per-step stride of the zig-zag grid. Card nodes are 196px wide, chips 52px
+    // with a label up to 120px under them.
+    function gridStride() {
+      return isCardNode() ? { x: 230, y: 120 } : { x: 175, y: 118 };
+    }
+
+    // Column count for the zig-zag, from the width actually available -- NOT
+    // ceil(sqrt(n)). sqrt gave a square regardless of the panel: 22 steps became
+    // 5 columns / 1220px, which then had to be scaled down to fit a narrow panel
+    // (or wasted most of a wide one). Shared by sizeGraph and layoutFor so the
+    // surface and the layout can never disagree about the shape.
+    function gridCols(n) {
+      n = Math.max(1, n || 1);
+      var avail = availWidth();
+      var cols = avail > 0
+        ? Math.floor((avail - GRAPH_PAD * 2) / gridStride().x)
+        : Math.ceil(Math.sqrt(n));            // pre-attach: no measurement yet
+      return Math.max(1, Math.min(n, cols));
+    }
+
     function layoutFor(els) {
       // Prefer dagre (nice directed flow); fall back to the built-in breadthfirst
       // if the cytoscape-dagre extension didn't register (e.g. it loaded before
@@ -246,14 +281,30 @@
         C._ztpDagreRegistered = true;
       }
       var orient = orientation();
-      // Zig-zag: pack steps into a compact grid (rows wrap) so a long run stays
-      // readable instead of a single long line. Order preserved via sort.
+      // Zig-zag: pack steps into rows that wrap, so a long run stays readable
+      // instead of one endless line.
+      //
+      // This is a `preset` with positions we compute, not cytoscape's `grid`.
+      // `grid` fills strictly row-major, so step 5 (end of row 1) connected back
+      // to step 6 (start of row 2) with an edge flying the full width of the
+      // panel -- readable as a grid, but not as a FLOW, which is the whole point
+      // of the graph. Odd rows are reversed (boustrophedon) so the run snakes:
+      // each step is adjacent to the next one, and the row change is a short
+      // vertical hop at whichever edge the run reached.
       if (orient === "GRID") {
-        var n = els.nodes.length || 1;
-        var cols = Math.max(1, Math.ceil(Math.sqrt(n)));
-        return { name: "grid", cols: cols, condense: true, avoidOverlap: true,
-                 sort: function (a, b) { return (a.data("stepNumber") || 0) - (b.data("stepNumber") || 0); },
-                 animate: false, fit: false };
+        var cols = gridCols(els.nodes.length);
+        var stride = gridStride();
+        var pos = {};
+        els.nodes.slice()
+          .sort(function (a, b) { return (a.data.stepNumber || 0) - (b.data.stepNumber || 0); })
+          .forEach(function (nd, i) {
+            var row = Math.floor(i / cols);
+            var col = i % cols;
+            if (row % 2 === 1) col = cols - 1 - col;   // snake back on odd rows
+            pos[nd.data.id] = { x: col * stride.x, y: row * stride.y };
+          });
+        return { name: "preset", fit: false, animate: false,
+                 positions: function (n) { return pos[n.id()]; } };
       }
       if ($window.cytoscapeDagre) {
         // dagre rankDir accepts LR|RL|TB|BT directly.
@@ -279,7 +330,9 @@
       // Card nodes are ~196px wide, so horizontal flows need a wider per-step
       // stride and the vertical column needs to be wider to hold them.
       var card = isCardNode();
-      var PER_H = card ? 230 : 175, PER_V = 120, PAD = 70;
+      // Single source for the stride, shared with the zig-zag layout -- two
+      // copies of these numbers is how the surface and the layout drift apart.
+      var PER_H = gridStride().x, PER_V = 120, PAD = 70;
       // A card node is 196px wide + 8px of border and dagre pads 30px a side,
       // so a vertical column of cards needs ~264px. The old 220 was NARROWER than
       // the 240 used for 52px chips -- inverted, and it was what forced the
@@ -291,7 +344,7 @@
       // 100% and scrolls.
       var SLACK = 4;
       if (orient === "GRID") {
-        var cols = Math.max(1, Math.ceil(Math.sqrt(n)));
+        var cols = gridCols(n);
         var rows = Math.ceil(n / cols);
         var cw = cols * PER_H + PAD;
         inner.style.width = cw + "px";
