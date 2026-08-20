@@ -4,7 +4,7 @@
    Copyright end */
 // @ts-check
 // VIEW controller. Harness/SOAR resolves the name as `<name><ver>DevCtrl`
-// (ztpAutomationGraph1035DevCtrl); `widget bump` rewrites that suffix -- never
+// (ztpAutomationGraph1037DevCtrl); `widget bump` rewrites that suffix -- never
 // hand-edit it. See KNOWLEDGEBASE.md + plans/sorted-foraging-clarke.md.
 //
 // Mapping rules + the data model live in the typed module widgetAssets/js/
@@ -18,9 +18,9 @@
   "use strict";
   angular
     .module("cybersponse")
-    .controller("ztpAutomationGraph1035DevCtrl", ztpAutomationGraph1035DevCtrl);
+    .controller("ztpAutomationGraph1037DevCtrl", ztpAutomationGraph1037DevCtrl);
 
-  ztpAutomationGraph1035DevCtrl.$inject = [
+  ztpAutomationGraph1037DevCtrl.$inject = [
     "$scope", "config", "$state", "FormEntityService",
     "$http", "$window", "$timeout",
   ];
@@ -28,7 +28,7 @@
   /** @param {object} $scope @param {object} config @param {object} $state
    *  @param {object} FormEntityService @param {object} $http
    *  @param {object} $window @param {object} $timeout */
-  function ztpAutomationGraph1035DevCtrl($scope, config, $state, FormEntityService,
+  function ztpAutomationGraph1037DevCtrl($scope, config, $state, FormEntityService,
                                         $http, $window, $timeout) {
     var zg = $window.ztpGraph;
     var STEP_MODULE = "ztpf_device_automation_steps";
@@ -50,11 +50,26 @@
     $scope.deviceName = "";
     $scope.runGroup = "";
     $scope.localOrder = null;
-    $scope.legend = [
-      { value: "Added", color: "#411cdd" }, { value: "Queued", color: "#b517ef" },
-      { value: "Running", color: "#e6e817" }, { value: "Complete", color: "#48f209" },
-      { value: "Failed", color: "#ea0707" },
-    ];
+    // Built from the run, not hardcoded. The old fixed list named five states,
+    // two of which are in no picklist ("Added", and "Failed" -- the real value is
+    // "Fail"), and pinned stale colours: it drew Running in yellow while the
+    // nodes rendered it cyan from the picklist, so the legend contradicted the
+    // graph it was explaining. buildLegend() reads the statuses actually present,
+    // with each status's own colour, in picklist order.
+    $scope.legend = [];
+
+    function buildLegend(steps) {
+      var seen = {};
+      var out = [];
+      for (var i = 0; i < steps.length; i++) {
+        var si = zg.statusInfo(steps[i]);
+        if (!si.value || seen[si.value]) continue;
+        seen[si.value] = true;
+        out.push({ value: si.value, color: si.color, order: si.order, badge: si.badge });
+      }
+      out.sort(function (a, b) { return a.order - b.order; });
+      return out;
+    }
 
     var cy = null;          // cytoscape instance
     var lastLayoutSig = null; // topology signature of the last laid-out graph
@@ -71,13 +86,59 @@
     // the node's dark fill (see cytoscapeStyle) with high contrast on every status
     // color -- a white glyph directly on a yellow "Running" fill washed out. Inner
     // detail uses the node-fill slate so it reads on the white shapes.
-    var ICONS = {
-      fmg: svgUri('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" fill="#fff"/><rect x="7" y="8.4" width="10" height="1.6" rx=".8" fill="#2b3648"/><rect x="7" y="11.2" width="10" height="1.6" rx=".8" fill="#2b3648"/><rect x="7" y="14" width="7" height="1.6" rx=".8" fill="#2b3648"/></svg>'),
-      playbook: svgUri('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="16" rx="2" fill="#fff"/><rect x="8.5" y="7.5" width="7" height="1.5" rx=".7" fill="#2b3648"/><rect x="8.5" y="10.5" width="7" height="1.5" rx=".7" fill="#2b3648"/><rect x="8.5" y="13.5" width="4.5" height="1.5" rx=".7" fill="#2b3648"/></svg>'),
-      fortisoar: svgUri('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="#fff" d="M12 3l7 2.6v5.2c0 4.6-3 8.3-7 9.9-4-1.6-7-5.3-7-9.9V5.6z"/></svg>'),
-      ztpf: svgUri('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path stroke="#fff" stroke-width="1.6" fill="none" d="M12 8V5M12 8L6 16M12 8l6 8"/><circle cx="12" cy="5" r="2.4" fill="#fff"/><circle cx="6" cy="17" r="2.4" fill="#fff"/><circle cx="18" cy="17" r="2.4" fill="#fff"/></svg>'),
-      generic: svgUri('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.5" fill="#fff"/></svg>'),
+    // Glyph BODIES (no <svg> wrapper) so a status badge can be composed into the
+    // same image -- see iconUri. Drawn WHITE on the node's dark slate fill; a
+    // white glyph directly on the status colour washed out on light statuses.
+    // Inner detail uses the node-fill slate so it reads on the white shapes.
+    //
+    // One glyph per FAMILY of ztpfActionType, not per category. The old map was
+    // keyed on category, so all seven FortiManager action types in live use
+    // (Remote CLI, Proxy API, DeviceDB, JSON RPC, Install Device Config, Upgrade
+    // Device Firmware, Upgrade Preflight) drew the identical document icon --
+    // 232 of the 300 step records on the lab box.
+    var ICON_BODY = {
+      // Terminal prompt: Remote CLI / Remote TCL.
+      cli: '<rect x="3" y="5" width="18" height="14" rx="2" fill="#fff"/><path d="M6.5 9.5l3 2.5-3 2.5" stroke="#2b3648" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="11.5" y="14" width="6" height="1.6" rx=".8" fill="#2b3648"/>',
+      // Braces: Proxy API / JSON RPC (a REST/JSON call, not a shell).
+      api: '<path d="M9.6 4.5C7.2 4.5 7.6 8.4 7.6 9.6c0 1.3-1 2.4-2.4 2.4 1.4 0 2.4 1.1 2.4 2.4 0 1.2-.4 5.1 2 5.1" stroke="#fff" stroke-width="1.7" fill="none" stroke-linecap="round"/><path d="M14.4 4.5c2.4 0 2 3.9 2 5.1 0 1.3 1 2.4 2.4 2.4-1.4 0-2.4 1.1-2.4 2.4 0 1.2.4 5.1-2 5.1" stroke="#fff" stroke-width="1.7" fill="none" stroke-linecap="round"/>',
+      // Database drum: DeviceDB/PolicyDB, install/refresh/authorize, provisioning.
+      configdb: '<ellipse cx="12" cy="6.4" rx="7" ry="2.6" fill="#fff"/><path d="M5 6.4v11.2c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6.4" fill="#fff"/><path d="M5 12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6" stroke="#2b3648" stroke-width="1.3" fill="none"/>',
+      // Chip with an up arrow: Upgrade Device Firmware / Upgrade Preflight.
+      firmware: '<rect x="5.5" y="5.5" width="13" height="13" rx="2" fill="#fff"/><path d="M12 15.5v-6M12 9.5l-2.6 2.6M12 9.5l2.6 2.6" stroke="#2b3648" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 3.2v2M15 3.2v2M9 18.8v2M15 18.8v2M3.2 9h2M3.2 15h2M18.8 9h2M18.8 15h2" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/>',
+      // Two panes with a delta: Diff Step Output / Validate Step Output / Report.
+      analysis: '<rect x="3.5" y="5" width="7.5" height="14" rx="1.5" fill="#fff"/><rect x="13" y="5" width="7.5" height="14" rx="1.5" fill="#fff"/><rect x="5.2" y="8" width="4" height="1.4" rx=".7" fill="#2b3648"/><rect x="5.2" y="11" width="4" height="1.4" rx=".7" fill="#2b3648"/><rect x="14.7" y="8" width="4" height="1.4" rx=".7" fill="#2b3648"/><rect x="14.7" y="13.4" width="4" height="1.4" rx=".7" fill="#2b3648"/>',
+      // Clock: Wait for Condition / Playbook -- something that gates the flow.
+      control: '<circle cx="12" cy="12" r="8" fill="#fff"/><path d="M12 7.2V12l3.2 2" stroke="#2b3648" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+      generic: '<circle cx="12" cy="12" r="5.5" fill="#fff"/>',
     };
+
+    // Status badges, composed into the bottom-right of the same 24x24 viewBox.
+    // These are the states a colour alone does not communicate: a run parked on
+    // Input Needed looks identical to one merely queued if you are not reading
+    // hues, and Fail vs Cancelled are both "stopped".
+    var BADGE_BODY = {
+      attention: '<circle cx="18.4" cy="18.4" r="5.4" fill="#b1ae06" stroke="#1f2836" stroke-width="1.3"/><rect x="17.6" y="15.4" width="1.6" height="3.8" rx=".8" fill="#fff"/><rect x="17.6" y="20.1" width="1.6" height="1.6" rx=".8" fill="#fff"/>',
+      fail: '<circle cx="18.4" cy="18.4" r="5.4" fill="#ff0000" stroke="#1f2836" stroke-width="1.3"/><path d="M16.5 16.5l3.8 3.8M20.3 16.5l-3.8 3.8" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>',
+      cancelled: '<circle cx="18.4" cy="18.4" r="5.4" fill="#808080" stroke="#1f2836" stroke-width="1.3"/><path d="M15.9 20.9l5-5" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>',
+    };
+
+    // Compose family glyph + optional badge into ONE data URI. Cytoscape can take
+    // an array of background-images, but building a single image keeps the node
+    // style independent of that feature and of the bundled cytoscape version.
+    // Memoized: there are at most (families x badges) distinct results, and this
+    // is called per node on every restyle.
+    var iconCache = {};
+    function iconUri(family, badge) {
+      var key = family + "|" + (badge || "");
+      if (!iconCache[key]) {
+        iconCache[key] = svgUri(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+          (ICON_BODY[family] || ICON_BODY.generic) +
+          (badge && BADGE_BODY[badge] ? BADGE_BODY[badge] : "") +
+          "</svg>");
+      }
+      return iconCache[key];
+    }
 
     // Detect whether the widget sits on a dark panel (SOAR 8.0 default) by walking
     // up to the first ancestor with an opaque background and testing its luminance.
@@ -145,13 +206,16 @@
         $scope.mode = zg.deriveGraphMode(latest, ztpfRunning);
         $scope.runGroup = (deviceArtifact && deviceArtifact.ztfGroup) ||
                           (latest.length ? zg.runGroupName(latest[0]) : "") || "";
-        if (!latest.length) { $scope.state = "empty"; cancelPoll(); return; }
+        if (!latest.length) { $scope.state = "empty"; $scope.legend = []; cancelPoll(); return; }
         $scope.state = "ready";
+        $scope.legend = buildLegend(latest);
         // Defer to the next digest so the ng-if="state==='ready'" container is
         // in the DOM before cytoscape reads its size.
         $timeout(function () { renderGraph(latest, $scope.mode); });
         // Keep polling while the run-group is non-terminal.
-        if ($scope.mode === "running" || $scope.mode === "queued") {
+        // "blocked" polls too: the run resumes the moment someone supplies the
+        // missing input, and the widget should notice without a page reload.
+        if ($scope.mode === "running" || $scope.mode === "queued" || $scope.mode === "blocked") {
           schedulePoll($scope.config.pollSeconds);
         } else {
           cancelPoll();
@@ -178,7 +242,7 @@
       // Two node presentations (config.nodeStyle):
       //   "chip" -- compact 52² square, icon centered, title sits BELOW the node.
       //   "card" -- wide rectangle, icon pinned left, title INSIDE the rectangle.
-      var iconOf = function (n) { return ICONS[n.data("icon")] || ICONS.generic; };
+      var iconOf = function (n) { return iconUri(n.data("icon"), n.data("badge")); };
       var nodeStyle;
       if (isCardNode()) {
         nodeStyle = {

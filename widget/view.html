@@ -11,8 +11,8 @@
      ztpGraph.js is the typed pure-logic module (namespace global, no define).
      Path prefix is <name>-<version>/widgetAssets/...; `widget bump` rewrites the
      version segment on a bump (lint `stale-version-ref` flags a mismatch). -->
-<script src="ztpAutomationGraph-1.0.35/widgetAssets/js/graph-bundle.js"></script>
-<script src="ztpAutomationGraph-1.0.35/widgetAssets/js/ztpGraph.js"></script>
+<script src="ztpAutomationGraph-1.0.37/widgetAssets/js/graph-bundle.js"></script>
+<script src="ztpAutomationGraph-1.0.37/widgetAssets/js/ztpGraph.js"></script>
 <style>
 /* Inlined (not <link>) so the harness applies it -- Angular $compile does not load
    <link> tags in templates, and the harness auto-injects only widgetAssets .js.
@@ -26,8 +26,10 @@
 .ztp-ag__badges { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .ztp-ag__mode { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 2px 8px; border-radius: 10px; color: #fff; background: #9aa0a6; }
 .ztp-ag__mode--queued { background: #b517ef; }
-.ztp-ag__mode--running { background: #0a84ff; }
-.ztp-ag__mode--completed { background: #48f209; color: #1f2933; }
+.ztp-ag__mode--running { background: #07b7f6; }
+.ztp-ag__mode--completed { background: #34ca46; color: #1f2933; }
+.ztp-ag__mode--blocked { background: #b1ae06; color: #1f2933; }
+.ztp-ag__mode--failed { background: #ff0000; }
 .ztp-ag__rungrp { font-size: 11px; color: #52606d; background: #f0f2f5; padding: 2px 8px; border-radius: 10px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ztp-ag__legend { display: flex; flex-wrap: wrap; gap: 12px; padding: 8px 2px; font-size: 11px; color: #52606d; }
 .ztp-ag__legend-item { display: inline-flex; align-items: center; gap: 5px; }

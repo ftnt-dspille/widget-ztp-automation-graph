@@ -1,6 +1,6 @@
 "use strict";
 // Pure-logic tests for the typed ztpGraph module (widgetAssets/js/ztpGraph.ts,
-// emitted to ztpGraph.js). No DOM, no cytoscape, no Angular — just the mapping
+// emitted to ztpGraph.js). No DOM, no cytoscape, no Angular -- just the mapping
 // rules. Run with: make test-unit WIDGET=ztpAutomationGraph
 const zg = require("../widget/widgetAssets/js/ztpGraph.js");
 
@@ -26,12 +26,19 @@ describe("ztpGraph.pickItemValue", () => {
 });
 
 describe("ztpGraph.statusInfo", () => {
+  // The nine real ztpfDeviceStepStatus values, with the colours the box ships.
+  // The old table modelled five, two of which exist in no picklist ("Added",
+  // and "Failed" -- the value is "Fail").
   const cases = [
-    ["Added", "#411cdd", 0, { isTerminal: false, isRunning: false, isQueued: true }],
-    ["Queued", "#b517ef", 1, { isTerminal: false, isRunning: false, isQueued: true }],
-    ["Running", "#e6e817", 2, { isTerminal: false, isRunning: true, isQueued: false }],
-    ["Complete", "#48f209", 3, { isTerminal: true, isRunning: false, isQueued: false }],
-    ["Failed", "#ea0707", 4, { isTerminal: true, isRunning: false, isQueued: false }],
+    ["New",          "#b6a6b4", 0, { isTerminal: false, isRunning: false, isQueued: true,  isBlocked: false, isFailed: false, badge: "" }],
+    ["Preparing",    "#e91784", 1, { isTerminal: false, isRunning: false, isQueued: true,  isBlocked: false, isFailed: false, badge: "" }],
+    ["Input Needed", "#b1ae06", 2, { isTerminal: false, isRunning: false, isQueued: true,  isBlocked: true,  isFailed: false, badge: "attention" }],
+    ["Ready",        "#0e12f6", 3, { isTerminal: false, isRunning: false, isQueued: true,  isBlocked: false, isFailed: false, badge: "" }],
+    ["Queued",       "#b517ef", 4, { isTerminal: false, isRunning: false, isQueued: true,  isBlocked: false, isFailed: false, badge: "" }],
+    ["Running",      "#07b7f6", 5, { isTerminal: false, isRunning: true,  isQueued: false, isBlocked: false, isFailed: false, badge: "" }],
+    ["Complete",     "#34ca46", 6, { isTerminal: true,  isRunning: false, isQueued: false, isBlocked: false, isFailed: false, badge: "" }],
+    ["Fail",         "#ff0000", 7, { isTerminal: true,  isRunning: false, isQueued: false, isBlocked: false, isFailed: true,  badge: "fail" }],
+    ["Cancelled",    "#808080", 8, { isTerminal: true,  isRunning: false, isQueued: false, isBlocked: false, isFailed: false, badge: "cancelled" }],
   ];
   for (const [val, color, order, flags] of cases) {
     test(val + " -> color/order/flags from the picklist object", () => {
@@ -42,11 +49,24 @@ describe("ztpGraph.statusInfo", () => {
       expect(si.isTerminal).toBe(flags.isTerminal);
       expect(si.isRunning).toBe(flags.isRunning);
       expect(si.isQueued).toBe(flags.isQueued);
+      expect(si.isBlocked).toBe(flags.isBlocked);
+      expect(si.isFailed).toBe(flags.isFailed);
+      expect(si.badge).toBe(flags.badge);
     });
   }
+
+  // REGRESSION: isTerminal tested for "Failed" while the picklist value is
+  // "Fail". A failed step therefore never counted as finished -- currentStep()
+  // kept returning it, so the pulse stuck on it and the widget polled a dead
+  // run every 6s forever. Same for Cancelled, which was modelled nowhere.
+  test("Fail and Cancelled are terminal (not 'Failed')", () => {
+    expect(zg.statusInfo({ queueStatus: { itemValue: "Fail" } }).isTerminal).toBe(true);
+    expect(zg.statusInfo({ queueStatus: { itemValue: "Cancelled" } }).isTerminal).toBe(true);
+  });
+
   test("falls back to QUEUE_STATUS color when the picklist object omits it", () => {
     const si = zg.statusInfo({ queueStatus: { itemValue: "Running" } });
-    expect(si.color).toBe("#e6e817");
+    expect(si.color).toBe("#07b7f6");
     expect(si.isRunning).toBe(true);
   });
   test("unknown status -> grey, order 99", () => {
@@ -54,6 +74,7 @@ describe("ztpGraph.statusInfo", () => {
     expect(si.color).toBe("#9aa0a6");
     expect(si.order).toBe(99);
     expect(si.isTerminal).toBe(false);
+    expect(si.badge).toBe("");
   });
 });
 
@@ -63,14 +84,79 @@ describe("ztpGraph.parseTriggerKey + stepIcon", () => {
     expect(zg.parseTriggerKey({ triggerKey: "FortiSOAR Playbook" })).toEqual({ category: "FortiSOAR", type: "Playbook" });
     expect(zg.parseTriggerKey({ triggerKey: "ZTPF" })).toEqual({ category: "ZTPF", type: "" });
   });
-  test("Playbook type wins (regardless of category) -> playbook icon", () => {
-    expect(zg.stepIcon({ triggerKey: "FortiSOAR Playbook" })).toBe("playbook");
+
+  // The icon is keyed on ACTION TYPE now. Keying it on category drew one glyph
+  // for all seven FortiManager types in live use -- 232 of the 300 step records
+  // on the lab box wore the identical icon.
+  test("every trigger key in live use on the box gets its family", () => {
+    const live = {
+      "FortiManager Remote CLI": "cli",
+      "FortiManager Proxy API": "api",
+      "FortiManager DeviceDB": "configdb",
+      "FortiManager JSON RPC": "api",
+      "FortiManager Install Device Config": "configdb",
+      "FortiManager Upgrade Device Firmware": "firmware",
+      "FortiManager Upgrade Preflight": "firmware",
+      "ZTPF Diff Step Output": "analysis",
+      "ZTPF Report": "analysis",
+      "ZTPF Wait for Condition": "control",
+    };
+    for (const [tk, family] of Object.entries(live)) {
+      expect(zg.stepIcon({ triggerKey: tk })).toBe(family);
+    }
   });
-  test("category drives the icon otherwise", () => {
-    expect(zg.stepIcon({ triggerKey: "FortiManager DeviceDB" })).toBe("fmg");
-    expect(zg.stepIcon({ triggerKey: "FortiSOAR DeviceDB" })).toBe("fortisoar");
-    expect(zg.stepIcon({ triggerKey: "ZTPF DeviceDB" })).toBe("ztpf");
+
+  test("the seven FortiManager types in use no longer share one icon", () => {
+    const fmg = ["Remote CLI", "Proxy API", "DeviceDB", "JSON RPC",
+      "Install Device Config", "Upgrade Device Firmware", "Upgrade Preflight"];
+    const icons = new Set(fmg.map((t) => zg.stepIcon({ triggerKey: "FortiManager " + t })));
+    expect(icons.size).toBeGreaterThan(1);
+    expect(icons).toEqual(new Set(["cli", "api", "configdb", "firmware"]));
+  });
+
+  test("action types with no actions on the box are still mapped", () => {
+    expect(zg.stepIcon({ triggerKey: "FortiManager Remote TCL" })).toBe("cli");
+    expect(zg.stepIcon({ triggerKey: "FortiManager PolicyDB" })).toBe("configdb");
+    expect(zg.stepIcon({ triggerKey: "FortiManager Provisioning Jinja Teamplate" })).toBe("configdb");
+    expect(zg.stepIcon({ triggerKey: "ZTPF Validate Step Output" })).toBe("analysis");
+    expect(zg.stepIcon({ triggerKey: "FortiSOAR Playbook" })).toBe("control");
+  });
+
+  test("an unrecognised type falls back to something category-shaped", () => {
+    expect(zg.stepIcon({ triggerKey: "FortiManager Some New Thing" })).toBe("configdb");
+    expect(zg.stepIcon({ triggerKey: "ZTPF Some New Thing" })).toBe("analysis");
+    expect(zg.stepIcon({ triggerKey: "FortiSOAR Some New Thing" })).toBe("control");
     expect(zg.stepIcon({ triggerKey: "" })).toBe("generic");
+  });
+});
+
+describe("ztpGraph.deriveGraphMode", () => {
+  const s = (v) => ({ queueStatus: { itemValue: v } });
+  test("running wins over everything", () => {
+    expect(zg.deriveGraphMode([s("Running"), s("Input Needed"), s("Fail")], false)).toBe("running");
+  });
+  test("Input Needed parks the run as blocked, not queued", () => {
+    expect(zg.deriveGraphMode([s("Input Needed"), s("Queued")], false)).toBe("blocked");
+  });
+  test("nothing started yet -> queued", () => {
+    expect(zg.deriveGraphMode([s("New"), s("Ready"), s("Queued")], false)).toBe("queued");
+  });
+  // Previously unreachable: a run containing a failure reported itself running
+  // forever, because "Fail" never satisfied the "Failed" terminal test.
+  test("a finished run containing a Fail is failed, not completed", () => {
+    expect(zg.deriveGraphMode([s("Complete"), s("Fail")], false)).toBe("failed");
+  });
+  // ZTPf2 carries on past a failed step (guide 7b), so a run with a failure and
+  // steps still pending is NOT finished -- reporting "failed" here would stop
+  // the widget polling a run that is still advancing.
+  test("a Fail with steps still pending is still in flight, not failed", () => {
+    expect(zg.deriveGraphMode([s("Complete"), s("Fail"), s("Queued")], false)).toBe("running");
+  });
+  test("all terminal and no failure -> completed", () => {
+    expect(zg.deriveGraphMode([s("Complete"), s("Cancelled")], false)).toBe("completed");
+  });
+  test("no steps -> empty", () => {
+    expect(zg.deriveGraphMode([], false)).toBe("empty");
   });
 });
 
@@ -113,12 +199,12 @@ describe("ztpGraph.deriveGraphMode", () => {
     const steps = [step({ queueStatus: { itemValue: "Queued" } }), step({ queueStatus: { itemValue: "Running" } })];
     expect(zg.deriveGraphMode(steps, false)).toBe("running");
   });
-  test("all Added/Queued -> queued", () => {
-    const steps = [step({ queueStatus: { itemValue: "Added" } }), step({ queueStatus: { itemValue: "Queued" } })];
+  test("all pending -> queued", () => {
+    const steps = [step({ queueStatus: { itemValue: "Ready" } }), step({ queueStatus: { itemValue: "Queued" } })];
     expect(zg.deriveGraphMode(steps, false)).toBe("queued");
   });
   test("all terminal -> completed", () => {
-    const steps = [step({ queueStatus: { itemValue: "Complete" } }), step({ queueStatus: { itemValue: "Failed" } })];
+    const steps = [step({ queueStatus: { itemValue: "Complete" } }), step({ queueStatus: { itemValue: "Cancelled" } })];
     expect(zg.deriveGraphMode(steps, false)).toBe("completed");
   });
   test("device.ztpfRunning forces running even if steps look queued", () => {
@@ -164,11 +250,12 @@ describe("ztpGraph.toElements", () => {
     expect(g.edges[0].data.source).toBe("u1");
     expect(g.edges[0].data.target).toBe("u2");
   });
-  test("node carries status color + type icon", () => {
+  test("node carries status color + action-type icon family", () => {
     const g = zg.toElements(steps, { mode: "running" });
     expect(g.nodes[0].data.color).toBe("#48f209");
-    expect(g.nodes[0].data.icon).toBe("fmg");
-    expect(g.nodes[1].data.icon).toBe("playbook");
+    expect(g.nodes[0].data.icon).toBe("configdb");   // FortiManager DeviceDB
+    expect(g.nodes[1].data.icon).toBe("control");    // FortiSOAR Playbook
+    expect(g.nodes[0].data.badge).toBe("");
   });
   test("the Running node is flagged current", () => {
     const g = zg.toElements(steps, { mode: "running" });
