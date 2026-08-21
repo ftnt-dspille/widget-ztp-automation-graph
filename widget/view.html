@@ -11,8 +11,8 @@
      ztpGraph.js is the typed pure-logic module (namespace global, no define).
      Path prefix is <name>-<version>/widgetAssets/...; `widget bump` rewrites the
      version segment on a bump (lint `stale-version-ref` flags a mismatch). -->
-<script src="ztpAutomationGraph-1.0.38/widgetAssets/js/graph-bundle.js"></script>
-<script src="ztpAutomationGraph-1.0.38/widgetAssets/js/ztpGraph.js"></script>
+<script src="ztpAutomationGraph-1.0.40/widgetAssets/js/graph-bundle.js"></script>
+<script src="ztpAutomationGraph-1.0.40/widgetAssets/js/ztpGraph.js"></script>
 <style>
 /* Inlined (not <link>) so the harness applies it -- Angular $compile does not load
    <link> tags in templates, and the harness auto-injects only widgetAssets .js.
@@ -88,6 +88,8 @@
 .ztp-ag--dark .ztp-ag__modal-body dd { color: #c3cad6; }
 .ztp-ag--dark .ztp-ag__btn--ghost { background: transparent; border-color: #3a4657; color: #c3cad6; }
 .ztp-ag--dark .ztp-ag__hint { color: #7b8794; }
+.ztp-ag__state--warn { color: #b1720c; }
+.ztp-ag--dark .ztp-ag__state--warn { color: #d99e2b; }
 </style>
 
 <div class="ztp-ag" data-ng-class="{'ztp-ag--dark': dark, 'ztp-ag--center': config.align === 'center'}"
@@ -113,6 +115,7 @@
     <div data-ng-if="state==='loading'" class="ztp-ag__state" data-testid="ztp-ag-loading">Loading automation steps…</div>
     <div data-ng-if="state==='empty'" class="ztp-ag__state" data-testid="ztp-ag-empty">No automation steps found for this device.</div>
     <div data-ng-if="state==='error'" class="ztp-ag__state ztp-ag__state--err" data-testid="ztp-ag-error">{{ error }}</div>
+    <div data-ng-if="truncated" class="ztp-ag__state ztp-ag__state--warn" data-testid="ztp-ag-truncated">{{ truncated }}</div>
     <div data-ng-show="state==='ready'" class="ztp-ag__graph-wrap" data-testid="ztp-ag-graph">
       <div class="ztp-ag__cy" data-ng-style="{ height: graphHeightPx }">
         <div id="ztp-cy" class="ztp-ag__cy-inner"></div>

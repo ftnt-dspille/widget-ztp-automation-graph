@@ -4,7 +4,7 @@
    Copyright end */
 // @ts-check
 // VIEW controller. Harness/SOAR resolves the name as `<name><ver>DevCtrl`
-// (ztpAutomationGraph1038DevCtrl); `widget bump` rewrites that suffix -- never
+// (ztpAutomationGraph1040DevCtrl); `widget bump` rewrites that suffix -- never
 // hand-edit it. See KNOWLEDGEBASE.md + plans/sorted-foraging-clarke.md.
 //
 // Mapping rules + the data model live in the typed module widgetAssets/js/
@@ -18,9 +18,9 @@
   "use strict";
   angular
     .module("cybersponse")
-    .controller("ztpAutomationGraph1038DevCtrl", ztpAutomationGraph1038DevCtrl);
+    .controller("ztpAutomationGraph1040DevCtrl", ztpAutomationGraph1040DevCtrl);
 
-  ztpAutomationGraph1038DevCtrl.$inject = [
+  ztpAutomationGraph1040DevCtrl.$inject = [
     "$scope", "config", "$state", "FormEntityService",
     "$http", "$window", "$timeout",
   ];
@@ -28,10 +28,15 @@
   /** @param {object} $scope @param {object} config @param {object} $state
    *  @param {object} FormEntityService @param {object} $http
    *  @param {object} $window @param {object} $timeout */
-  function ztpAutomationGraph1038DevCtrl($scope, config, $state, FormEntityService,
+  function ztpAutomationGraph1040DevCtrl($scope, config, $state, FormEntityService,
                                         $http, $window, $timeout) {
     var zg = $window.ztpGraph;
     var STEP_MODULE = "ztpf_device_automation_steps";
+    var DEVICE_MODULE = "ztpf_devices";
+    var DEVICE_TIMEOUT_MS = 5000;
+    // Well past any real run history: 22 steps x many runs, and the filter runs
+    // client-side. Kept finite so a runaway device cannot hang the panel.
+    var STEP_PAGE = 500;
 
     $scope.config = angular.extend(
       {}, { title: "ZTP Automation Step Graph", pollSeconds: 6, idlePollSeconds: 20,
@@ -58,6 +63,7 @@
     $scope.error = "";
     $scope.deviceName = "";
     $scope.runGroup = "";
+    $scope.truncated = "";
     $scope.localOrder = null;
     // Built from the run, not hardcoded. The old fixed list named five states,
     // two of which are in no picklist ("Added", and "Failed" -- the real value is
@@ -188,21 +194,54 @@
       } catch (err) { return null; }
     }
 
-    // Refresh the cached device-level inputs (artifact run-group + running flag).
-    function readDevice() {
-      var dev = getDevice();
-      if (dev) {
-        deviceArtifact = dev.ztpfArtifact || null;
-        ztpfRunning = !!dev.ztpfRunning;
-      }
+    // Adopt the device-level inputs (artifact run-group + running flag) from a
+    // device record.
+    function adoptDevice(dev) {
+      if (!dev) return null;
+      deviceArtifact = dev.ztpfArtifact || null;
+      ztpfRunning = !!dev.ztpfRunning;
       return dev;
     }
 
+    // Re-read the device FROM THE BOX. FormEntityService hands back the record
+    // the PAGE loaded and never refetches it, so ztpfRunning stayed true for the
+    // life of the panel: a run that finished an hour ago still forced mode
+    // "running" (deriveGraphMode ORs the flag in), and the badge contradicted 22
+    // Complete steps sitting right under it. The steps come over HTTP every poll
+    // -- the flag that overrides them has to as well.
+    // Fire-and-forget: it updates the cached flag for the NEXT pass and never
+    // gates the render. Gating it (a $q.all over both requests) meant a slow or
+    // unreachable box stalled the GRAPH -- the steps are the payload, the device
+    // flag only a modifier, and an 8s upstream timeout blew the render budget
+    // and drew nothing at all. Bounded so a hung request can't pile up either.
+    function refreshDeviceFlag(id) {
+      $http.get("/api/3/" + DEVICE_MODULE + "/" + id, { timeout: DEVICE_TIMEOUT_MS })
+        .then(function (resp) { adoptDevice((resp && resp.data) || null); })
+        .catch(function () { /* keep the last known values */ });
+    }
+
+    // A device accumulates one step record per step PER RUN, and the run group is
+    // only knowable after the fetch -- so the whole history has to come back and
+    // be filtered client-side. Without an explicit $limit the API serves its
+    // default page of 30: a device on its second 22-step run holds 44 records,
+    // page 1 carried only 8 of the current group, and the graph drew steps 15-22
+    // with the first fourteen simply absent. Ask for far more than a run can be,
+    // and say so out loud if the box still has more to give.
     function fetchSteps(id) {
-      return $http.get("/api/3/" + STEP_MODULE, { params: { ztpfDevices: id } })
+      return $http.get("/api/3/" + STEP_MODULE, { params: { ztpfDevices: id, $limit: STEP_PAGE } })
         .then(function (resp) {
           var d = resp && resp.data;
-          return (d && d["hydra:member"]) || (Array.isArray(d) ? d : []);
+          var members = (d && d["hydra:member"]) || (Array.isArray(d) ? d : []);
+          var total = d && d["hydra:totalItems"];
+          if (total > members.length) {
+            // Truncated again. Draw what we have rather than nothing, but do not
+            // let it look complete -- a silently short graph is the bug above.
+            $scope.truncated = "Showing " + members.length + " of " + total +
+              " step records for this device; older runs may be missing.";
+          } else {
+            $scope.truncated = "";
+          }
+          return members;
         });
     }
 
@@ -223,7 +262,7 @@
       // Re-read the device each pass: ztpfRunning flips and ztpfArtifact.ztfGroup
       // is re-stamped when a new run starts, and the values captured in init()
       // are from whenever the panel was opened.
-      readDevice();
+      refreshDeviceFlag(deviceId);
       fetchSteps(deviceId).then(function (steps) {
         var latest = zg.filterLatestRunGroup(steps, deviceArtifact);
         $scope.mode = zg.deriveGraphMode(latest, ztpfRunning);
@@ -669,7 +708,7 @@
 
     function init() {
       deviceId = ($state.params && $state.params.id) || "";
-      var dev = readDevice();
+      var dev = adoptDevice(getDevice());
       $scope.deviceName = (dev && dev.name) || deviceId || "";
       if (!zg) { $scope.state = "error"; $scope.error = "ztpGraph module failed to load."; return; }
       refresh();

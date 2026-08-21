@@ -227,6 +227,19 @@ describe("ztpGraph.deriveGraphMode", () => {
     const steps = [step({ queueStatus: { itemValue: "Queued" } })];
     expect(zg.deriveGraphMode(steps, true)).toBe("running");
   });
+  // Regression: ztpfRunning is a device-level latch that outlives the run. On a
+  // live box all 22 steps read Complete while the flag was still true, and the
+  // badge said "running" over a finished graph.
+  test("all-terminal steps beat a stale ztpfRunning latch", () => {
+    const steps = [step({ queueStatus: { itemValue: "Complete" } }),
+                   step({ queueStatus: { itemValue: "Complete" } })];
+    expect(zg.deriveGraphMode(steps, true)).toBe("completed");
+  });
+  test("a failed-but-finished run beats the latch too", () => {
+    const steps = [step({ queueStatus: { itemValue: "Complete" } }),
+                   step({ queueStatus: { itemValue: "Fail" } })];
+    expect(zg.deriveGraphMode(steps, true)).toBe("failed");
+  });
   test("empty -> empty", () => {
     expect(zg.deriveGraphMode([], false)).toBe("empty");
   });

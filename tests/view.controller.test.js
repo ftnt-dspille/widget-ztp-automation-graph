@@ -81,7 +81,8 @@ function makeController(overrides) {
     rejectSteps: false,
   }, overrides || {});
   track.bbox = o.bbox; // a test can pose the laid-out run's extent
-  const served = { body: o.stepsResponse };
+  const served = { body: o.stepsResponse, device: o.record };
+  const urls = [];   // every step-collection URL the controller asked for
   ngModule("cybersponse", ($provide) => {
     $provide.value("config", o.config);
     $provide.value("FormEntityService", { get: () => ({ originalData: o.record }) });
@@ -97,17 +98,25 @@ function makeController(overrides) {
     $scope = _$rootScope_.$new();
     $timeout = _$timeout_;
     $httpBackend = _$httpBackend_;
+    // The controller re-reads the DEVICE over HTTP every poll (FormEntityService
+    // is a page-load snapshot, so ztpfRunning would never flip). Serve it from
+    // `served.device` so a test can flip the flag mid-run.
+    _$httpBackend_.whenGET(/ztpf_devices\//).respond(() => [200, served.device]);
     if (o.rejectSteps) {
       _$httpBackend_.whenGET(/ztpf_device_automation_steps/).respond(500, "boom");
     } else {
       // Responder reads `served` on every request so a test can change what the
       // box returns between polls (a new run-group appearing, say).
-      _$httpBackend_.whenGET(/ztpf_device_automation_steps/).respond(() => [200, served.body]);
+      _$httpBackend_.whenGET(/ztpf_device_automation_steps/).respond((method, url) => {
+        urls.push(url);
+        return [200, served.body];
+      });
     }
     _$controller_(CTRL_NAME, { $scope, config: o.config });
   });
-  return { $scope, $timeout, $rootScope, opened, track,
+  return { $scope, $timeout, $rootScope, opened, track, urls,
     setSteps: (body) => { served.body = body; },
+    setDevice: (rec) => { served.device = rec; },
     flush: () => { $httpBackend.flush(); $timeout.flush(); } };
 }
 
@@ -307,6 +316,74 @@ describe("ztpAutomationGraph view controller", () => {
   });
 
 
+  // Regression: the step fetch carried no $limit, so the API served its default
+  // page of 30. A device holding 44 records (a finished 22-step run plus 22
+  // group-less steps staged for the next one) returned only 8 of the current
+  // group on page 1 -- the graph drew steps 15-22 and silently dropped the first
+  // fourteen. It looked like a layout bug; it was a truncated read.
+  test("asks for the whole step history, not the default page", () => {
+    const { $scope, flush, urls } = makeController();
+    flush();
+    expect(urls.length).toBeGreaterThan(0);
+    expect(urls[0]).toMatch(/[?&]\$limit=500\b/);
+    expect($scope.truncated).toBe("");
+    $scope.$destroy();
+  });
+
+  // ...and if the box still has more than we asked for, say so rather than
+  // drawing a short graph that looks complete.
+  test("a still-truncated read is surfaced, not hidden", () => {
+    const body = JSON.parse(JSON.stringify(STEPS));
+    body["hydra:totalItems"] = body["hydra:member"].length + 12;
+    const { $scope, flush } = makeController({ stepsResponse: body });
+    flush();
+    expect($scope.state).toBe("ready");        // draw what we have...
+    expect($scope.truncated).toMatch(/Showing \d+ of \d+ step records/);  // ...but admit it
+    $scope.$destroy();
+  });
+
+  // Regression: FormEntityService hands back the record the PAGE loaded and never
+  // refetches it, so ztpfRunning was frozen at whatever it was when the panel
+  // opened -- on a live box the badge still read "running" over 22 Complete
+  // steps. The device is now re-read over HTTP every poll.
+  //
+  // The device GET is deliberately NOT awaited before rendering: gating the draw
+  // on it let a slow box stall the graph entirely. So the two requests race, and
+  // the guarantee is "by the next poll", not "in the same pass" -- that is what
+  // this pins. Steps stay Queued throughout so the flag is the ONLY thing that
+  // can move the mode; an all-terminal run reaches "completed" without it (see
+  // ztpGraph.test.js).
+  test("a device flag that flips on the box reaches the widget without a reload", () => {
+    jest.useFakeTimers();
+    const G = "ztpf-1787334082-114";
+    const queued = {
+      "hydra:member": [1, 2].map((i) => ({
+        "@id": `/api/3/ztpf_device_automation_steps/${G}-${i}`,
+        uuid: `${G}-${i}`, id: i, stepNumber: i, name: `Step ${i}`,
+        ztpfRunGroups: { name: G },
+        queueStatus: { itemValue: "Queued", color: "#b517ef" },
+      })),
+    };
+    const dev = (running) => Object.assign({}, DEVICE, { ztpfRunning: running, ztpfArtifact: null });
+    // Panel opens on a dispatched run: steps not started, but the flag says go.
+    const c = makeController({ record: dev(true), stepsResponse: queued });
+    c.flush();
+    expect(c.$scope.mode).toBe("running");
+
+    // The box clears the flag. Two polls, so the assertion holds whichever way
+    // the device/steps requests race within a single pass.
+    c.setDevice(dev(false));
+    for (let i = 0; i < 2; i++) {
+      jest.advanceTimersByTime(6000);
+      c.$rootScope.$digest();
+      c.flush();
+    }
+    expect(c.$scope.mode).toBe("queued");
+
+    c.$scope.$destroy();
+    jest.useRealTimers();
+  });
+
   // Regression: when a run FINISHES the widget used to cancel its poll timer, so a
   // second ZTPf2 run against the same device left the completed graph frozen on
   // screen -- its steps were queueing and completing in the Active Steps grid
@@ -449,6 +526,7 @@ describe("ztpAutomationGraph view controller", () => {
     });
     ngInject((_$rootScope_, _$controller_, _$httpBackend_, _$timeout_) => {
       $rootScope = _$rootScope_; $scope = _$rootScope_.$new(); $timeout = _$timeout_; $httpBackend = _$httpBackend_;
+      $httpBackend.whenGET(/ztpf_devices\//).respond(200, { name: "Dev", uuid: "d1" });
       $httpBackend.whenGET(/ztpf_device_automation_steps/).respond(() => [200, current]);
       _$controller_(CTRL_NAME, { $scope, config: {} });
     });

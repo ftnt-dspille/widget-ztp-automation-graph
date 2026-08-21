@@ -52,12 +52,14 @@ function sweep(scenario, data) {
  *  ztfGroup (note the typo -- it is `ztfGroup` on the record), else the
  *  lexically greatest group name, which is chronological for ztpf-<epoch>. */
 function latestGroupOf(device, steps) {
-  const named = (s) => (s.ztpfRunGroups && s.ztpfRunGroups.name) || '';
+  const named = groupNameOf;
   let target = (device.ztpfArtifact && device.ztpfArtifact.ztfGroup) || '';
   if (!target) target = steps.map(named).filter(Boolean).sort().pop() || '';
   const kept = target ? steps.filter((s) => named(s) === target) : steps.slice();
   return { runGroup: target, steps: kept.sort((a, b) => (a.stepNumber || 0) - (b.stepNumber || 0)) };
 }
+
+const groupNameOf = (s) => (s.ztpfRunGroups && s.ztpfRunGroups.name) || '';
 
 const familyOf = (triggerKey) => String(triggerKey || '').split(' ').slice(1).join(' ');
 
@@ -84,14 +86,25 @@ test.beforeAll(async ({ request }) => {
     for (const dev of members) {
       const id = String(dev.uuid || dev['@id'] || '').split('/').pop();
       if (!id) continue;
-      const resp = await soar.get(`/api/3/${STEP_MODULE}?ztpfDevices=${id}&$limit=300`);
+      // $limit matters: one step record per step PER RUN, and a device with a
+      // dozen 22-step runs blows past any small page. The widget had no $limit
+      // at all and drew a 22-step run as 8 nodes (fixed 1.0.40) -- a spec that
+      // reads more generously than the code it grades cannot see that bug.
+      const resp = await soar.get(`/api/3/${STEP_MODULE}?ztpfDevices=${id}&$limit=500`);
       const steps = (resp && resp['hydra:member']) || [];
       if (!steps.length) continue;
       const { runGroup, steps: kept } = latestGroupOf(dev, steps);
       if (kept.length < 2) continue;
       const families = [...new Set(kept.map((s) => familyOf(s.triggerKey)).filter(Boolean))];
       const statuses = [...new Set(kept.map((s) => (s.queueStatus && s.queueStatus.itemValue) || '').filter(Boolean))];
-      const cand = { deviceId: id, deviceName: dev.name || id, runGroup, steps: kept, families, statuses };
+      // Groups the BOX holds for this device, newest last. The widget must draw
+      // the newest one; `latestGroupOf` above deliberately prefers the artifact
+      // (the same stale input the widget used to trust) so the two can disagree.
+      const allGroups = [...new Set(steps.map(groupNameOf).filter(Boolean))].sort();
+      const TERMINAL = new Set(['Complete', 'Fail', 'Cancelled']);
+      const isLive = kept.some((s) => !TERMINAL.has((s.queueStatus && s.queueStatus.itemValue) || ''));
+      const cand = { deviceId: id, deviceName: dev.name || id, runGroup, steps: kept, families, statuses,
+                     allGroups, newestGroup: allGroups[allGroups.length - 1] || runGroup, isLive };
       if (!best || kept.length > best.steps.length ||
           (kept.length === best.steps.length && families.length > best.families.length)) best = cand;
     }
@@ -227,19 +240,97 @@ d('ztpAutomationGraph live sweep', () => {
 
   test('legend and badges match the statuses the box reports', async ({ page }) => {
     await mount(page);
-    const seen = await page.evaluate(() => ({
-      legend: Array.from(document.querySelectorAll('[data-testid=ztp-ag-legend] .ztp-ag__legend-item'))
-        .map((el) => el.textContent.trim()),
-      badges: window.__ztpCy.nodes().map((n) => [n.data('stepNumber'), n.data('badge')]),
-      mode: (document.querySelector('[data-testid=ztp-ag-mode]') || {}).textContent,
-    }));
     const expectedBadge = { 'Input Needed': 'attention', Fail: 'fail', Cancelled: 'cancelled' };
-    const byStep = Object.fromEntries(RUN.steps.map((s) =>
-      [s.stepNumber, expectedBadge[(s.queueStatus && s.queueStatus.itemValue)] || '']));
-    sweep('states', { statuses: RUN.statuses, legend: seen.legend, mode: (seen.mode || '').trim() });
+    // Re-read the run at ASSERT time, not from the preflight snapshot. On a box
+    // with installs in flight a step moves Queued -> Running between preflight and
+    // render, and comparing the live legend against a stale snapshot failed the
+    // widget for being CORRECT. Bracket the DOM read with a fresh GET and retry
+    // while the run is still moving; a terminal run matches on the first pass.
+    const soar = await makeClient();
+    let seen, statuses, byStep, ok = false;
+    for (let attempt = 0; attempt < 4 && !ok; attempt++) {
+      seen = await page.evaluate(() => ({
+        legend: Array.from(document.querySelectorAll('[data-testid=ztp-ag-legend] .ztp-ag__legend-item'))
+          .map((el) => el.textContent.trim()),
+        badges: window.__ztpCy.nodes().map((n) => [n.data('stepNumber'), n.data('badge')]),
+        mode: (document.querySelector('[data-testid=ztp-ag-mode]') || {}).textContent,
+      }));
+      const resp = await soar.get(`/api/3/${STEP_MODULE}?ztpfDevices=${RUN.deviceId}&$limit=300`);
+      const fresh = ((resp && resp['hydra:member']) || [])
+        .filter((s) => groupNameOf(s) === RUN.newestGroup);
+      statuses = [...new Set(fresh.map((s) => (s.queueStatus && s.queueStatus.itemValue) || '').filter(Boolean))];
+      byStep = Object.fromEntries(fresh.map((s) =>
+        [s.stepNumber, expectedBadge[(s.queueStatus && s.queueStatus.itemValue)] || '']));
+      const sameLegend = seen.legend.length === statuses.length &&
+        seen.legend.every((v) => statuses.includes(v));
+      const sameBadges = seen.badges.every(([step, badge]) => badge === byStep[step]);
+      ok = sameLegend && sameBadges;
+      if (!ok && RUN.isLive) await page.waitForTimeout(8000);
+    }
+    sweep('states', { statuses, legend: seen.legend, mode: (seen.mode || '').trim(),
+      live: RUN.isLive, settled: ok });
     // Every status in the run appears in the legend, and nothing invented does.
-    expect(new Set(seen.legend)).toEqual(new Set(RUN.statuses));
+    expect(new Set(seen.legend)).toEqual(new Set(statuses));
     // Badges track the box's own status values -- "Fail", not "Failed".
     for (const [step, badge] of seen.badges) expect(badge).toBe(byStep[step]);
+  });
+  // 1.0.38. A device accumulates run groups; the widget must draw the NEWEST one.
+  // The old build took its target from `ztpfArtifact.ztfGroup`, read once when the
+  // panel opened -- and on this box that field is empty on every device, so the
+  // fallback was doing all the work and nothing ever proved it against real data.
+  test('the graph draws the newest run group the box holds', async ({ page }) => {
+    if (RUN.allGroups.length < 2) {
+      console.warn('[[SWEEP-ENV-SKIP]] device ' + RUN.deviceName + ' holds a single run group (' +
+        RUN.newestGroup + ') -- cannot grade run-group selection. Needs a device ' +
+        'whose step records span two NAMED groups; steps staged for a run that has ' +
+        'not been dispatched carry no ztpfRunGroups at all, so they do not count.');
+      test.skip(true, 'single run group on the device');
+    }
+    await mount(page);
+    const shown = (await page.getByTestId('ztp-ag-rungrp').textContent()).trim();
+    const drawn = await page.evaluate(() =>
+      [...new Set(window.__ztpCy.nodes().map((n) => n.data('runGroup')))].filter(Boolean));
+    sweep('newest-group', { groups: RUN.allGroups.length, newest: RUN.newestGroup,
+      artifactSaid: RUN.runGroup, badge: shown, drawn });
+    expect(shown).toBe(RUN.newestGroup);
+    // ...and the badge is not describing a graph made of some other group's steps.
+    expect(drawn).toEqual([RUN.newestGroup]);
+  });
+
+  // 1.0.38. The load-bearing half: a run that is still moving must keep repainting
+  // itself. The old build polled only while non-terminal and cancelled the timer
+  // the moment a run finished, which is how a completed graph sat frozen while the
+  // next run advanced underneath it.
+  test('a moving run repaints itself without a reload', async ({ page }) => {
+    // Steps on a real FortiGate take minutes, and the wait below is deliberately
+    // longer than the 90s per-test default -- which the wait alone would blow
+    // through, failing the row for the harness's clock rather than the widget's
+    // behaviour.
+    test.setTimeout(360000);
+    if (!RUN.isLive) {
+      console.warn('[[SWEEP-ENV-SKIP]] run ' + RUN.runGroup + ' is already terminal -- ' +
+        'nothing left to advance. Needs a device caught mid-install.');
+      test.skip(true, 'no run in flight');
+    }
+    await mount(page);
+    const snap = () => page.evaluate(() =>
+      window.__ztpCy.nodes().map((n) => n.data('stepNumber') + ':' + n.data('status')).sort().join(','));
+    const before = await snap();
+    // Stamp the window. If the graph only "advanced" because something reloaded
+    // the page, the stamp is gone -- and a reload is exactly what this test says
+    // is NOT required.
+    await page.evaluate(() => { window.__ztpNoReload = true; });
+    // Steps take a while on a real FortiGate; poll well past one status change.
+    await page.waitForFunction((prev) => {
+      const now = window.__ztpCy.nodes()
+        .map((n) => n.data('stepNumber') + ':' + n.data('status')).sort().join(',');
+      return now !== prev;
+    }, before, { timeout: 240000 });
+    const after = await snap();
+    const survived = await page.evaluate(() => window.__ztpNoReload === true);
+    const changed = after.split(',').filter((x, i) => x !== before.split(',')[i]);
+    sweep('advances', { runGroup: RUN.runGroup, changed, reloaded: !survived });
+    expect(survived).toBe(true);
+    expect(after).not.toBe(before);
   });
 });

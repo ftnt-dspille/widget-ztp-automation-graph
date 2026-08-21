@@ -339,7 +339,13 @@ namespace ztpGraph {
       if (!si.isQueued) allPending = false;
       if (!si.isTerminal) allTerminal = false;
     }
-    if (hasRunning || ztpfRunning) return "running";
+    // A run whose every step reached an end state is FINISHED, whatever the
+    // device flag says. ztpfRunning is a device-level latch that outlives the
+    // run: it stayed true on a box where all 22 steps read Complete, and ORing
+    // it in unconditionally made the badge contradict the graph under it. The
+    // flag still speaks for a dispatched run whose steps have not started yet
+    // (allPending, below) -- that is the case it exists for.
+    if (hasRunning || (ztpfRunning && !allTerminal)) return "running";
     // Parked on Input Needed. Previously this fell through to "queued", because
     // Input Needed counts as not-yet-started -- so a run waiting on a human was
     // indistinguishable from one merely sitting in the queue.
