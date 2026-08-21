@@ -1,6 +1,6 @@
-<!-- EDIT template — the config form. SOAR opens this as a $uibModal, so the
+<!-- EDIT template -- the config form. SOAR opens this as a $uibModal, so the
      template MUST carry its own modal shell (modal-header/body/footer) with
-     Save/Close buttons — unlike the bare _template scaffold, which renders a
+     Save/Close buttons -- unlike the bare _template scaffold, which renders a
      form with no way to save. Bind to object properties (config.X), never bare
      words: ng-include/ng-if/ng-repeat create child scopes and a bare ng-model
      writes shadow the parent. See KNOWLEDGEBASE.md. -->
@@ -46,8 +46,8 @@
         <select id="ztp-ag-cfg-nodestyle" name="nodeStyle" class="form-control"
                 data-testid="ztp-ag-cfg-nodestyle"
                 data-ng-model="config.nodeStyle">
-          <option value="chip">Chip — compact icon, title below</option>
-          <option value="card">Card — wide rectangle, title inside</option>
+          <option value="chip">Chip -- compact icon, title below</option>
+          <option value="card">Card -- wide rectangle, title inside</option>
         </select>
         <small class="help-block">Card nodes put the step title inside the rectangle beside the icon.</small>
       </div>
@@ -60,6 +60,13 @@
           <option value="left">Left</option>
         </select>
         <small class="help-block">Center or left-align the title, legend, and graph.</small>
+      </div>
+      <div class="form-group">
+        <label for="ztp-ag-cfg-width" class="control-label">Max widget width (px)</label>
+        <input id="ztp-ag-cfg-width" name="graphWidth" type="number" class="form-control" min="320" max="4000" step="20"
+               data-testid="ztp-ag-cfg-width"
+               data-ng-model="config.graphWidth" />
+        <small class="help-block">Leave blank (or 0) to fill the panel. A full-width column can be far wider than the run needs.</small>
       </div>
       <div class="form-group">
         <label for="ztp-ag-cfg-height" class="control-label">Graph height (px)</label>

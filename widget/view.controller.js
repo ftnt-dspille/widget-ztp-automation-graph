@@ -4,7 +4,7 @@
    Copyright end */
 // @ts-check
 // VIEW controller. Harness/SOAR resolves the name as `<name><ver>DevCtrl`
-// (ztpAutomationGraph1037DevCtrl); `widget bump` rewrites that suffix -- never
+// (ztpAutomationGraph1038DevCtrl); `widget bump` rewrites that suffix -- never
 // hand-edit it. See KNOWLEDGEBASE.md + plans/sorted-foraging-clarke.md.
 //
 // Mapping rules + the data model live in the typed module widgetAssets/js/
@@ -18,9 +18,9 @@
   "use strict";
   angular
     .module("cybersponse")
-    .controller("ztpAutomationGraph1037DevCtrl", ztpAutomationGraph1037DevCtrl);
+    .controller("ztpAutomationGraph1038DevCtrl", ztpAutomationGraph1038DevCtrl);
 
-  ztpAutomationGraph1037DevCtrl.$inject = [
+  ztpAutomationGraph1038DevCtrl.$inject = [
     "$scope", "config", "$state", "FormEntityService",
     "$http", "$window", "$timeout",
   ];
@@ -28,15 +28,16 @@
   /** @param {object} $scope @param {object} config @param {object} $state
    *  @param {object} FormEntityService @param {object} $http
    *  @param {object} $window @param {object} $timeout */
-  function ztpAutomationGraph1037DevCtrl($scope, config, $state, FormEntityService,
+  function ztpAutomationGraph1038DevCtrl($scope, config, $state, FormEntityService,
                                         $http, $window, $timeout) {
     var zg = $window.ztpGraph;
     var STEP_MODULE = "ztpf_device_automation_steps";
 
     $scope.config = angular.extend(
-      {}, { title: "ZTP Automation Step Graph", pollSeconds: 6, openInNewTab: true,
-            orientation: "LR", graphHeight: 380, align: "center", blinkCurrent: true,
-            nodeStyle: "chip" },
+      {}, { title: "ZTP Automation Step Graph", pollSeconds: 6, idlePollSeconds: 20,
+            openInNewTab: true,
+            orientation: "LR", graphHeight: 380, graphWidth: 0, align: "center",
+            blinkCurrent: true, nodeStyle: "chip" },
       config || {});
     // Height of the (bounded, scrollable) graph viewport. Long runs scroll inside
     // it rather than growing the panel. Clamped to a sane range.
@@ -44,6 +45,14 @@
     if (!(gh > 0)) gh = 380;
     gh = Math.max(160, Math.min(1200, gh));
     $scope.graphHeightPx = gh + "px";
+    // Max width the whole widget may use. 0/blank = the full panel (a col-lg-12
+    // row measures 2265px on the box, which is more width than a run of a dozen
+    // steps has any use for). A number caps it; the cap lands on the widget ROOT,
+    // so the header, legend and graph all narrow together, and availWidth() --
+    // which measures the graph wrap INSIDE the root -- sees the capped width and
+    // lays the zig-zag out to it. With align=center the capped widget centers.
+    var gw = Number($scope.config.graphWidth);
+    $scope.graphMaxWidth = (gw > 0) ? Math.max(320, Math.min(4000, gw)) + "px" : "100%";
     $scope.state = "loading";   // loading|ready|empty|error
     $scope.mode = "empty";      // empty|queued|running|completed
     $scope.error = "";
@@ -179,6 +188,16 @@
       } catch (err) { return null; }
     }
 
+    // Refresh the cached device-level inputs (artifact run-group + running flag).
+    function readDevice() {
+      var dev = getDevice();
+      if (dev) {
+        deviceArtifact = dev.ztpfArtifact || null;
+        ztpfRunning = !!dev.ztpfRunning;
+      }
+      return dev;
+    }
+
     function fetchSteps(id) {
       return $http.get("/api/3/" + STEP_MODULE, { params: { ztpfDevices: id } })
         .then(function (resp) {
@@ -201,12 +220,22 @@
 
     function refresh() {
       if (!deviceId) { $scope.state = "error"; $scope.error = "No device record."; return; }
+      // Re-read the device each pass: ztpfRunning flips and ztpfArtifact.ztfGroup
+      // is re-stamped when a new run starts, and the values captured in init()
+      // are from whenever the panel was opened.
+      readDevice();
       fetchSteps(deviceId).then(function (steps) {
         var latest = zg.filterLatestRunGroup(steps, deviceArtifact);
         $scope.mode = zg.deriveGraphMode(latest, ztpfRunning);
-        $scope.runGroup = (deviceArtifact && deviceArtifact.ztfGroup) ||
-                          (latest.length ? zg.runGroupName(latest[0]) : "") || "";
-        if (!latest.length) { $scope.state = "empty"; $scope.legend = []; cancelPoll(); return; }
+        // Name the group we are actually DRAWING. Reading it off the artifact
+        // instead meant the header chip could disagree with the graph below it.
+        $scope.runGroup = (latest.length ? zg.runGroupName(latest[0]) : "") ||
+                          (deviceArtifact && deviceArtifact.ztfGroup) || "";
+        if (!latest.length) {
+          $scope.state = "empty"; $scope.legend = [];
+          schedulePoll($scope.config.idlePollSeconds);
+          return;
+        }
         $scope.state = "ready";
         $scope.legend = buildLegend(latest);
         // Defer to the next digest so the ng-if="state==='ready'" container is
@@ -218,7 +247,11 @@
         if ($scope.mode === "running" || $scope.mode === "queued" || $scope.mode === "blocked") {
           schedulePoll($scope.config.pollSeconds);
         } else {
-          cancelPoll();
+          // A finished run does NOT end the widget's life: the next ZTPf2 run
+          // creates a new run-group, and stopping here left the completed graph
+          // frozen on screen until someone reloaded the page. Keep a slower
+          // idle poll so the new group is picked up and rendered on its own.
+          schedulePoll($scope.config.idlePollSeconds);
         }
       }).catch(function (err) {
         $scope.state = "error";
@@ -636,11 +669,7 @@
 
     function init() {
       deviceId = ($state.params && $state.params.id) || "";
-      var dev = getDevice();
-      if (dev) {
-        deviceArtifact = dev.ztpfArtifact || null;
-        ztpfRunning = !!dev.ztpfRunning;
-      }
+      var dev = readDevice();
       $scope.deviceName = (dev && dev.name) || deviceId || "";
       if (!zg) { $scope.state = "error"; $scope.error = "ztpGraph module failed to load."; return; }
       refresh();

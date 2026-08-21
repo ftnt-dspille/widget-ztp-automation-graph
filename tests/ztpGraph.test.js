@@ -192,6 +192,22 @@ describe("ztpGraph.filterLatestRunGroup", () => {
   test("empty input -> empty", () => {
     expect(zg.filterLatestRunGroup([], null)).toEqual([]);
   });
+  // Regression: the artifact is read once when the panel opens, so on a page left
+  // open across two runs it names the PREVIOUS group. A newer group in the steps
+  // must win, or the finished run stays on screen while the new one queues.
+  test("a newer run-group in the steps beats a stale artifact.ztfGroup", () => {
+    const rg2 = "ztpf-9000000002";
+    const withNew = steps.concat([
+      step({ uuid: "n1", stepNumber: 1, ztpfRunGroups: { name: rg2 } }),
+      step({ uuid: "n2", stepNumber: 2, ztpfRunGroups: { name: rg2 } }),
+    ]);
+    const out = zg.filterLatestRunGroup(withNew, { ztfGroup: rg1 });
+    expect(out.map(s => s.uuid)).toEqual(["n1", "n2"]);
+  });
+  test("an artifact naming a group with no steps falls back to the newest real one", () => {
+    const out = zg.filterLatestRunGroup(steps, { ztfGroup: "ztpf-8000000000" });
+    expect(out.map(s => s.uuid)).toEqual(["a", "b"]);
+  });
 });
 
 describe("ztpGraph.deriveGraphMode", () => {

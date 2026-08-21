@@ -81,6 +81,7 @@ function makeController(overrides) {
     rejectSteps: false,
   }, overrides || {});
   track.bbox = o.bbox; // a test can pose the laid-out run's extent
+  const served = { body: o.stepsResponse };
   ngModule("cybersponse", ($provide) => {
     $provide.value("config", o.config);
     $provide.value("FormEntityService", { get: () => ({ originalData: o.record }) });
@@ -90,18 +91,24 @@ function makeController(overrides) {
       setTimeout: (...a) => setTimeout(...a), clearTimeout: (...a) => clearTimeout(...a),
       getComputedStyle: (...a) => window.getComputedStyle(...a) });
   });
+  let $rootScope;
   ngInject((_$rootScope_, _$controller_, _$httpBackend_, _$timeout_) => {
+    $rootScope = _$rootScope_;
     $scope = _$rootScope_.$new();
     $timeout = _$timeout_;
     $httpBackend = _$httpBackend_;
     if (o.rejectSteps) {
       _$httpBackend_.whenGET(/ztpf_device_automation_steps/).respond(500, "boom");
     } else {
-      _$httpBackend_.whenGET(/ztpf_device_automation_steps/).respond(200, o.stepsResponse);
+      // Responder reads `served` on every request so a test can change what the
+      // box returns between polls (a new run-group appearing, say).
+      _$httpBackend_.whenGET(/ztpf_device_automation_steps/).respond(() => [200, served.body]);
     }
     _$controller_(CTRL_NAME, { $scope, config: o.config });
   });
-  return { $scope, $timeout, opened, track, flush: () => { $httpBackend.flush(); $timeout.flush(); } };
+  return { $scope, $timeout, $rootScope, opened, track,
+    setSteps: (body) => { served.body = body; },
+    flush: () => { $httpBackend.flush(); $timeout.flush(); } };
 }
 
 // A synthetic run of n steps. Node ids come straight from each step's uuid
@@ -165,6 +172,37 @@ describe("ztpAutomationGraph view controller", () => {
     expect($scope.config.orientation).toBe("LR");
     expect($scope.graphHeightPx).toBe("380px");
     expect($scope.config.nodeStyle).toBe("chip");
+    $scope.$destroy();
+  });
+
+  // A col-lg-12 row is 2265px on the box -- far more than a dozen steps need --
+  // so the widget takes a max-width cap. Blank/0 keeps the old full-panel behavior.
+  // One controller per test: angular-mocks allows a single injector per spec.
+  test("no graphWidth -> the widget fills the panel", () => {
+    const { $scope, flush } = makeController();
+    flush();
+    expect($scope.graphMaxWidth).toBe("100%");
+    $scope.$destroy();
+  });
+
+  test("graphWidth caps the widget width", () => {
+    const { $scope, flush } = makeController({ config: { graphWidth: 900 } });
+    flush();
+    expect($scope.graphMaxWidth).toBe("900px");
+    $scope.$destroy();
+  });
+
+  test("graphWidth below the floor clamps to 320px", () => {
+    const { $scope, flush } = makeController({ config: { graphWidth: 50 } });
+    flush();
+    expect($scope.graphMaxWidth).toBe("320px");
+    $scope.$destroy();
+  });
+
+  test("graphWidth above the ceiling clamps to 4000px", () => {
+    const { $scope, flush } = makeController({ config: { graphWidth: 99999 } });
+    flush();
+    expect($scope.graphMaxWidth).toBe("4000px");
     $scope.$destroy();
   });
 
@@ -266,6 +304,70 @@ describe("ztpAutomationGraph view controller", () => {
     flush();
     expect($scope.dark).toBe(true);
     $scope.$destroy();
+  });
+
+
+  // Regression: when a run FINISHES the widget used to cancel its poll timer, so a
+  // second ZTPf2 run against the same device left the completed graph frozen on
+  // screen -- its steps were queueing and completing in the Active Steps grid
+  // below while the graph still drew the previous group, until someone reloaded
+  // the page. A finished run now keeps a slower idle poll and swaps itself over
+  // to the newer run-group on its own.
+  test("a completed run picks up the NEXT run-group without a reload", () => {
+    jest.useFakeTimers();
+    const OLD = "ztpf-1787256389-117", NEW = "ztpf-1787321496-117";
+    const runOf = (group, status) => ({
+      "hydra:member": [1, 2].map((i) => ({
+        "@id": `/api/3/ztpf_device_automation_steps/${group}-${i}`,
+        uuid: `${group}-${i}`, id: i, stepNumber: i, name: `Step ${i}`,
+        ztpfRunGroups: { name: group },
+        queueStatus: { itemValue: status, color: "#00ff00" },
+      })),
+    });
+    const done = runOf(OLD, "Complete");
+    // The device record is the one the panel loaded BEFORE the new run started:
+    // its artifact still names the old group, which is exactly the stale input
+    // that used to pin the graph.
+    const record = Object.assign({}, DEVICE, {
+      ztpfRunning: false, ztpfArtifact: { ztfGroup: OLD },
+    });
+    const c = makeController({ record: record, stepsResponse: done });
+    c.flush();
+    expect(c.$scope.mode).toBe("completed");
+    expect(c.$scope.runGroup).toBe(OLD);
+
+    // A new run appears on the box. Fire the idle poll (default 20s).
+    c.setSteps({ "hydra:member": done["hydra:member"].concat(runOf(NEW, "Queued")["hydra:member"]) });
+    jest.advanceTimersByTime(20000);
+    c.$rootScope.$digest();
+    c.flush();
+
+    expect(c.$scope.runGroup).toBe(NEW);
+    expect(c.$scope.mode).toBe("queued");
+    expect(c.$scope.state).toBe("ready");
+
+    c.$scope.$destroy();
+    jest.useRealTimers();
+  });
+
+  // Regression: a device with no steps yet must keep looking, too -- the panel is
+  // often open before the first run is dispatched.
+  test("the empty state keeps polling instead of giving up", () => {
+    jest.useFakeTimers();
+    const c = makeController({ stepsResponse: { "hydra:member": [] } });
+    c.$scope.$digest();
+    expect(c.$scope.state).toBe("loading");
+    c.flush();
+    expect(c.$scope.state).toBe("empty");
+
+    c.setSteps(STEPS);
+    jest.advanceTimersByTime(20000);
+    c.$rootScope.$digest();
+    c.flush();
+    expect(c.$scope.state).toBe("ready");
+
+    c.$scope.$destroy();
+    jest.useRealTimers();
   });
 
   // Regression: a live poll that ADVANCES the run must repaint the graph -- the

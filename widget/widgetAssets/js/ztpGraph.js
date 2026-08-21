@@ -187,25 +187,34 @@ var ztpGraph;
     }
     ztpGraph.latestRunGroupName = latestRunGroupName;
     /** Filter step records to the latest run-group.
-     *  - If `artifact.ztfGroup` is set, keep steps whose ztpfRunGroups.name matches.
-     *  - Else fall back to the newest run-group by name epoch (ztpf-<epoch>).
+     *  - Target = the newest run-group by name epoch present in `steps`, or
+     *    `artifact.ztfGroup` when that is newer/the steps carry no name.
      *  Always sorts the result ascending by stepNumber. */
     function filterLatestRunGroup(steps, artifact) {
         if (!steps || !steps.length)
             return [];
-        var target = latestRunGroupName(artifact);
-        if (!target) {
-            var newest = "";
-            for (var i = 0; i < steps.length; i++) {
-                var nm = runGroupName(steps[i]);
-                if (nm && nm > newest)
-                    newest = nm; // ztpf-<epoch> -- lexical = chronological
-            }
-            target = newest;
+        // The newest group PRESENT IN THE STEPS wins over the artifact's ztfGroup.
+        // The artifact is read once from FormEntityService when the panel loads, so
+        // on a page that has been open across two runs it names the PREVIOUS group
+        // -- which is why a finished run stayed on screen while the new one queued
+        // its steps behind it. Names are ztpf-<epoch>-<id>, so lexical = chronological.
+        var newest = "";
+        for (var i = 0; i < steps.length; i++) {
+            var nm = runGroupName(steps[i]);
+            if (nm && nm > newest)
+                newest = nm;
         }
+        var target = latestRunGroupName(artifact);
+        if (!target || (newest && newest > target))
+            target = newest;
         var filtered = target
             ? steps.filter(function (s) { return runGroupName(s) === target; })
             : steps.slice();
+        // An artifact naming a group with no step records (stale or mid-write) must
+        // not blank the graph -- fall back to whatever the newest real group is.
+        if (!filtered.length && newest && target !== newest) {
+            filtered = steps.filter(function (s) { return runGroupName(s) === newest; });
+        }
         return sortByStepNumber(filtered);
     }
     ztpGraph.filterLatestRunGroup = filterLatestRunGroup;
