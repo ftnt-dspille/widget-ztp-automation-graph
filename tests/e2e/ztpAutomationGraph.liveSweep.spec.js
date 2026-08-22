@@ -40,6 +40,9 @@ let ENV_OK = true;
 let ENV_MSG = '';
 /** The run we grade against, read from the box before any browser work. */
 let RUN = null;   // { deviceId, deviceName, runGroup, steps[], statuses[], families[] }
+let LIVE_RUN = null;   // a run that is actually advancing (for `advances`)
+let GROUPS_RUN = null; // a device holding >= 2 named groups (for `newest-group`)
+const CANDIDATES = [];
 
 /** One machine-readable result line per graded scenario. The Makefile counts
  *  these: zero [[SWEEP]] lines means the gate covered nothing, which it treats
@@ -105,6 +108,7 @@ test.beforeAll(async ({ request }) => {
       const isLive = kept.some((s) => !TERMINAL.has((s.queueStatus && s.queueStatus.itemValue) || ''));
       const cand = { deviceId: id, deviceName: dev.name || id, runGroup, steps: kept, families, statuses,
                      allGroups, newestGroup: allGroups[allGroups.length - 1] || runGroup, isLive };
+      CANDIDATES.push(cand);
       if (!best || kept.length > best.steps.length ||
           (kept.length === best.steps.length && families.length > best.families.length)) best = cand;
     }
@@ -114,6 +118,22 @@ test.beforeAll(async ({ request }) => {
       return;
     }
     RUN = best;
+    // Per-scenario device selection. One device cannot serve every row: the
+    // richest run is often finished, and the device with the most groups is
+    // rarely the one with the most steps -- so rows that needed a different
+    // device just env-skipped forever while a device that COULD grade them sat
+    // right there. Each row now picks its own.
+    //
+    // `advances` wants a run that is actually MOVING. Non-terminal is not the
+    // same thing: FG2 sat at Running:1/Queued:8/Complete:5 for two days and the
+    // row failed the widget for a box that had stopped. Prefer the most recently
+    // DISPATCHED live run -- group names are ztpf-<epoch>-<id>, so the newest
+    // name is the freshest dispatch.
+    LIVE_RUN = CANDIDATES.filter((c) => c.isLive)
+      .sort((a, b) => (a.newestGroup < b.newestGroup ? -1 : 1)).pop() || null;
+    // `newest-group` wants a device that HOLDS several named groups.
+    GROUPS_RUN = CANDIDATES.filter((c) => c.allGroups.length >= 2)
+      .sort((a, b) => a.allGroups.length - b.allGroups.length).pop() || null;
   } catch (e) {
     ENV_OK = false;
     ENV_MSG = 'box preflight threw: ' + String((e && e.message) || e).slice(0, 200);
@@ -129,7 +149,8 @@ d('ztpAutomationGraph live sweep', () => {
   /** Mount the widget on the REAL record. No page.route stubbing here -- that
    *  is the hermetic tier's job, and stubbing is exactly what let the wrong
    *  status values survive three releases. */
-  async function mount(page, config) {
+  async function mount(page, config, run) {
+    const target = run || RUN;
     const errors = [];
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     page.on('pageerror', (e) => errors.push('pageerror: ' + String(e && e.message)));
@@ -139,7 +160,7 @@ d('ztpAutomationGraph live sweep', () => {
       localStorage.setItem('harness.module', 'ztpf_devices');
       localStorage.setItem('harness.id', args.deviceId);
       localStorage.setItem('harness:config:' + args.widgetId, JSON.stringify(args.config || {}));
-    }, { widgetId: WIDGET_ID, deviceId: RUN.deviceId, config });
+    }, { widgetId: WIDGET_ID, deviceId: target.deviceId, config });
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await waitForRender(page);
     await page.waitForFunction(() => window.__ztpCy && window.__ztpCy.nodes().length > 0,
@@ -279,58 +300,93 @@ d('ztpAutomationGraph live sweep', () => {
   // panel opened -- and on this box that field is empty on every device, so the
   // fallback was doing all the work and nothing ever proved it against real data.
   test('the graph draws the newest run group the box holds', async ({ page }) => {
-    if (RUN.allGroups.length < 2) {
-      console.warn('[[SWEEP-ENV-SKIP]] device ' + RUN.deviceName + ' holds a single run group (' +
-        RUN.newestGroup + ') -- cannot grade run-group selection. Needs a device ' +
-        'whose step records span two NAMED groups; steps staged for a run that has ' +
-        'not been dispatched carry no ztpfRunGroups at all, so they do not count.');
-      test.skip(true, 'single run group on the device');
+    if (!GROUPS_RUN) {
+      console.warn('[[SWEEP-ENV-SKIP]] no device on this box holds two named run groups -- ' +
+        'cannot grade run-group selection. Steps staged for a run that has not been ' +
+        'dispatched carry no ztpfRunGroups at all, so they do not count.');
+      test.skip(true, 'no device with two run groups');
     }
-    await mount(page);
+    await mount(page, undefined, GROUPS_RUN);
     const shown = (await page.getByTestId('ztp-ag-rungrp').textContent()).trim();
     const drawn = await page.evaluate(() =>
       [...new Set(window.__ztpCy.nodes().map((n) => n.data('runGroup')))].filter(Boolean));
-    sweep('newest-group', { groups: RUN.allGroups.length, newest: RUN.newestGroup,
-      artifactSaid: RUN.runGroup, badge: shown, drawn });
-    expect(shown).toBe(RUN.newestGroup);
+    sweep('newest-group', { device: GROUPS_RUN.deviceName, groups: GROUPS_RUN.allGroups.length,
+      newest: GROUPS_RUN.newestGroup, artifactSaid: GROUPS_RUN.runGroup, badge: shown, drawn });
+    expect(shown).toBe(GROUPS_RUN.newestGroup);
     // ...and the badge is not describing a graph made of some other group's steps.
-    expect(drawn).toEqual([RUN.newestGroup]);
+    expect(drawn).toEqual([GROUPS_RUN.newestGroup]);
   });
 
   // 1.0.38. The load-bearing half: a run that is still moving must keep repainting
   // itself. The old build polled only while non-terminal and cancelled the timer
   // the moment a run finished, which is how a completed graph sat frozen while the
   // next run advanced underneath it.
+  //
+  // The trap this row fell into first time out: it waited on a run that was not
+  // moving (FG2, parked at the same statuses for two days) and reported "widget
+  // regression". A DOM that does not change is only a defect if the BOX changed.
+  // So poll both, and let the box decide which verdict this is:
+  //   box moved + DOM moved  -> PASS
+  //   box moved + DOM stuck  -> FAIL, the real regression
+  //   box never moved        -> ENV-SKIP, nothing was observable
   test('a moving run repaints itself without a reload', async ({ page }) => {
     // Steps on a real FortiGate take minutes, and the wait below is deliberately
     // longer than the 90s per-test default -- which the wait alone would blow
     // through, failing the row for the harness's clock rather than the widget's
     // behaviour.
     test.setTimeout(360000);
-    if (!RUN.isLive) {
-      console.warn('[[SWEEP-ENV-SKIP]] run ' + RUN.runGroup + ' is already terminal -- ' +
-        'nothing left to advance. Needs a device caught mid-install.');
+    if (!LIVE_RUN) {
+      console.warn('[[SWEEP-ENV-SKIP]] no device on this box has a non-terminal run -- ' +
+        'needs one caught mid-install.');
       test.skip(true, 'no run in flight');
     }
-    await mount(page);
-    const snap = () => page.evaluate(() =>
+    const soar = await makeClient();
+    const boxSnap = async () => {
+      const resp = await soar.get(`/api/3/${STEP_MODULE}?ztpfDevices=${LIVE_RUN.deviceId}&$limit=500`);
+      return ((resp && resp['hydra:member']) || [])
+        .filter((x) => groupNameOf(x) === LIVE_RUN.newestGroup)
+        .map((x) => x.stepNumber + ':' + ((x.queueStatus && x.queueStatus.itemValue) || ''))
+        .sort().join(',');
+    };
+    // Sample the box BEFORE mounting. Taken after, it misses any change that
+    // landed between the widget's own mount-time fetch and the sample -- which
+    // reports as domMoved with boxMoved false, and would make a genuine
+    // box-moved-DOM-stuck regression indistinguishable from that race.
+    const boxBefore = await boxSnap();
+    await mount(page, undefined, LIVE_RUN);
+    const domSnap = () => page.evaluate(() =>
       window.__ztpCy.nodes().map((n) => n.data('stepNumber') + ':' + n.data('status')).sort().join(','));
-    const before = await snap();
+    const domBefore = await domSnap();
     // Stamp the window. If the graph only "advanced" because something reloaded
     // the page, the stamp is gone -- and a reload is exactly what this test says
     // is NOT required.
     await page.evaluate(() => { window.__ztpNoReload = true; });
-    // Steps take a while on a real FortiGate; poll well past one status change.
-    await page.waitForFunction((prev) => {
-      const now = window.__ztpCy.nodes()
-        .map((n) => n.data('stepNumber') + ':' + n.data('status')).sort().join(',');
-      return now !== prev;
-    }, before, { timeout: 240000 });
-    const after = await snap();
+
+    const deadline = 240000, step = 10000;
+    let domAfter = domBefore, boxAfter = boxBefore, waited = 0;
+    while (waited < deadline) {
+      await page.waitForTimeout(step);
+      waited += step;
+      domAfter = await domSnap();
+      if (domAfter !== domBefore) break;          // the thing we want to see
+      boxAfter = await boxSnap();
+      if (boxAfter !== boxBefore) continue;       // box moved, give the poll a beat
+    }
+    boxAfter = await boxSnap();
     const survived = await page.evaluate(() => window.__ztpNoReload === true);
-    const changed = after.split(',').filter((x, i) => x !== before.split(',')[i]);
-    sweep('advances', { runGroup: RUN.runGroup, changed, reloaded: !survived });
+    const domMoved = domAfter !== domBefore;
+    const boxMoved = boxAfter !== boxBefore;
+    sweep('advances', { runGroup: LIVE_RUN.newestGroup, device: LIVE_RUN.deviceName,
+      waitedMs: waited, boxMoved, domMoved, reloaded: !survived });
+
+    if (!boxMoved && !domMoved) {
+      console.warn('[[SWEEP-ENV-SKIP]] run ' + LIVE_RUN.newestGroup + ' on ' + LIVE_RUN.deviceName +
+        ' did not advance a single step in ' + Math.round(waited / 1000) + 's -- the BOX is ' +
+        'parked, so there was nothing for the widget to repaint. Not a widget verdict.');
+      test.skip(true, 'box did not advance');
+    }
+    // The box moved. Now the widget must have moved with it, without a reload.
     expect(survived).toBe(true);
-    expect(after).not.toBe(before);
+    expect(domAfter).not.toBe(domBefore);
   });
 });
