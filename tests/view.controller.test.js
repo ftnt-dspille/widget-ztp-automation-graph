@@ -597,6 +597,60 @@ describe("ztpAutomationGraph view controller", () => {
     $scope.$destroy();
   });
 
+  // A short horizontal run -- the common case, and the one that looked worst:
+  // the frame stretched to the stride-based guess and the run hugged its left
+  // border with a screen of empty canvas beside it.
+  test("a short horizontal run is centred, and the frame hugs it", () => {
+    const box = document.getElementById("ztp-cy").parentElement;
+    sizeBox(box, 940, 367);                          // a panel-width frame
+    const { $scope, flush, track } = makeController({
+      config: { orientation: "LR", nodeStyle: "chip" },
+      bbox: { x1: 0, y1: 0, w: 600, h: 110 },        // and a run that fits in it
+    });
+    flush();
+    expect(track.zoom).toBe(1);                      // never magnified
+    // The frame shrank to the content instead of keeping the 940px guess...
+    expect(parseInt(box.style.width, 10)).toBeLessThan(700);
+    // ...on BOTH axes: graphHeight is a cap for a run that scrolls, not a height
+    // a single row of nodes gets padded out to.
+    expect(parseInt(box.style.height, 10)).toBeLessThan(200);
+    expect(box.style.minHeight).toBe("0");
+    // ...and what is left of the slack is split evenly, not dumped on the right.
+    expect(track.pan.x).toBeGreaterThanOrEqual(16);
+    expect(track.pan.x).toBeLessThan(24);
+    $scope.$destroy();
+  });
+
+  // REGRESSION: the hug above was first written as "only on the horizontal
+  // flows", on the theory that narrowing a width-bound box would feed back into
+  // its zoom. Two things were wrong with that. The feedback cannot happen -- the
+  // shrink only fires when the content FITS, and then the zoom is clamped to 1
+  // either way -- and the layout it excluded is the one it was reported against:
+  // a three-step zig-zag is a single row, visually identical to an LR flow, and
+  // it kept its full 380px frame with the run pinned to the top of it.
+  test("a short zig-zag hugs its row too, not just the horizontal flows", () => {
+    const box = document.getElementById("ztp-cy").parentElement;
+    sizeBox(box, 940, 367);
+    const { $scope, flush, track } = makeController({
+      config: { orientation: "GRID", nodeStyle: "card" },
+      bbox: { x1: 0, y1: 0, w: 600, h: 90 },
+    });
+    flush();
+    expect(track.zoom).toBe(1);
+    expect(parseInt(box.style.height, 10)).toBeLessThan(200);
+    expect(parseInt(box.style.width, 10)).toBeLessThan(700);
+    // A hugged frame must still be LARGER than the surface it holds. The box is
+    // border-box with a 1px border, so sizing the surface to the box exactly
+    // leaves the content area 2px short and both scrollbars appear on a graph
+    // that visibly fits -- which is how this shipped once.
+    const inner = document.getElementById("ztp-cy");
+    expect(parseInt(inner.style.width, 10)).toBeLessThanOrEqual(
+      parseInt(box.style.width, 10) - 2);
+    expect(parseInt(inner.style.height, 10)).toBeLessThanOrEqual(
+      parseInt(box.style.height, 10) - 2);
+    $scope.$destroy();
+  });
+
   // The zig-zag used to be cytoscape's `grid` at ceil(sqrt(n)) columns: a square
   // regardless of the panel, filled strictly row-major -- so the last step of a
   // row connected back to the first step of the next with an edge across the

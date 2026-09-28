@@ -4,7 +4,7 @@
    Copyright end */
 // @ts-check
 // VIEW controller. Harness/SOAR resolves the name as `<name><ver>DevCtrl`
-// (ztpAutomationGraph1040DevCtrl); `widget bump` rewrites that suffix -- never
+// (ztpAutomationGraph1044DevCtrl); `widget bump` rewrites that suffix -- never
 // hand-edit it. See KNOWLEDGEBASE.md + plans/sorted-foraging-clarke.md.
 //
 // Mapping rules + the data model live in the typed module widgetAssets/js/
@@ -18,9 +18,9 @@
   "use strict";
   angular
     .module("cybersponse")
-    .controller("ztpAutomationGraph1040DevCtrl", ztpAutomationGraph1040DevCtrl);
+    .controller("ztpAutomationGraph1044DevCtrl", ztpAutomationGraph1044DevCtrl);
 
-  ztpAutomationGraph1040DevCtrl.$inject = [
+  ztpAutomationGraph1044DevCtrl.$inject = [
     "$scope", "config", "$state", "FormEntityService",
     "$http", "$window", "$timeout",
   ];
@@ -28,7 +28,7 @@
   /** @param {object} $scope @param {object} config @param {object} $state
    *  @param {object} FormEntityService @param {object} $http
    *  @param {object} $window @param {object} $timeout */
-  function ztpAutomationGraph1040DevCtrl($scope, config, $state, FormEntityService,
+  function ztpAutomationGraph1044DevCtrl($scope, config, $state, FormEntityService,
                                         $http, $window, $timeout) {
     var zg = $window.ztpGraph;
     var STEP_MODULE = "ztpf_device_automation_steps";
@@ -462,6 +462,12 @@
       if (!inner || !box) return;
       var orient = orientation();
       var n = Math.max(1, nodeCount || 0);
+      // Undo any content-hugging height fitGraphTop applied for the PREVIOUS
+      // topology before measuring. Without this a run that grows (a three-step
+      // row that becomes twenty) is measured against the 140px frame the short
+      // version had earned, and gets crushed to the 0.4 zoom floor to fit it.
+      box.style.minHeight = "";
+      box.style.height = $scope.graphHeightPx;
       var viewH = box.clientHeight || 380;
       // Card nodes are ~196px wide, so horizontal flows need a wider per-step
       // stride and the vertical column needs to be wider to hold them.
@@ -604,6 +610,9 @@
     // flow scrolls sideways, so only its height must), never magnify past 1,
     // size the surface to the content at that zoom so there is no slack left to
     // centre into, and pin the flow to the start of the scroll axis.
+    // Floor for the content-hugging viewport height: below this a graph reads as
+    // a strip rather than a panel, and there is nowhere to show a scrollbar.
+    var FIT_MIN_H = 140;
     function fitGraphTop() {
       if (!cy) return;
       var inner = document.getElementById("ztp-cy");
@@ -617,16 +626,62 @@
       var availH = Math.max(1, box.clientHeight - GRAPH_PAD * 2);
       var z = widthBound ? availW / bb.w : availH / bb.h;
       z = Math.max(0.4, Math.min(1, z));
+      // Hug the run, on BOTH axes and in EVERY orientation.
+      //
+      // The two numbers the frame starts out with are both guesses that only
+      // ever err large. sizeGraph has to pick a width from a per-step stride
+      // BEFORE the layout runs (a five-step row reserved ~950px for ~600px of
+      // content), and graphHeight is a viewport CAP for a run long enough to
+      // scroll -- not a height a single row of three nodes should be padded out
+      // to. Together they drew a 950x380 frame around a 600x90 graph.
+      //
+      // This deliberately does NOT care about widthBound, and an earlier pass
+      // that did was simply wrong: it left the zig-zag -- which at three steps
+      // is a single row indistinguishable from an LR flow, and the layout this
+      // was actually reported against -- with its full-height empty frame. The
+      // feedback it was guarding against cannot happen, because a shrink only
+      // fires when the content FITS, and when the content fits the zoom is
+      // clamped to 1 on either axis. Narrowing the box cannot change it.
+      // FIT_SLACK keeps the BOX a few px larger than the surface it holds. The
+      // box is border-box with a 1px border, so its usable content area is 2px
+      // under its own width -- size the surface to the box exactly and every
+      // hugged graph trips a phantom scrollbar on both axes. So the slack is
+      // added to the box and then held back out of avail*, which is what the
+      // surface is sized from below. (sizeGraph does the same thing with its
+      // own SLACK, for the same reason.)
+      var FIT_SLACK = 4;
+      var fitW = Math.round(bb.w * z + GRAPH_PAD * 2) + FIT_SLACK;
+      if (fitW < box.clientWidth) {
+        box.style.width = fitW + "px";
+        availW = Math.max(1, fitW - FIT_SLACK - GRAPH_PAD * 2);
+      }
+      // min-height in the stylesheet exists to stop an EMPTY box collapsing; a
+      // box deliberately sized to its content has to be allowed past it.
+      var fitH = Math.max(FIT_MIN_H, Math.round(bb.h * z + GRAPH_PAD * 2) + FIT_SLACK);
+      if (fitH < box.clientHeight) {
+        box.style.minHeight = "0";
+        box.style.height = fitH + "px";
+        availH = Math.max(1, fitH - FIT_SLACK - GRAPH_PAD * 2);
+      }
       var w = Math.max(availW, bb.w * z) + GRAPH_PAD * 2;
       var h = Math.max(availH, bb.h * z) + GRAPH_PAD * 2;
       inner.style.width = Math.round(w) + "px";
       inner.style.height = Math.round(h) + "px";
       if (cy.resize) cy.resize();
       cy.zoom(z);
-      // Start of the scroll axis, centred on the other one. bb.x1/y1 are the
-      // content's own origin (dagre does not start at 0), so subtract them.
+      // Horizontally always CENTRE. Note this is not a second rule fighting the
+      // "pin to the start of the scroll axis" one above: w is max(availW, content),
+      // so the moment the run is wider than the viewport (w - bb.w*z)/2 IS
+      // GRAPH_PAD and the flow still starts hard against the left edge. The
+      // formula only does anything when the run FITS -- which is the common case
+      // (a five-step LR run is ~600px inside a col-lg-12 panel) and was being
+      // left-pinned, leaving the whole run huddled against the left border with
+      // a screen of empty canvas beside it.
+      // Vertically keep the top pin: an LR flow is centred on its cross axis,
+      // and a TB flow must show step 1 first (see the 22-step case above).
+      // bb.x1/y1 are the content's own origin (dagre does not start at 0).
       cy.pan({
-        x: (widthBound ? (w - bb.w * z) / 2 : GRAPH_PAD) - bb.x1 * z,
+        x: (w - bb.w * z) / 2 - bb.x1 * z,
         y: (widthBound ? GRAPH_PAD : (h - bb.h * z) / 2) - bb.y1 * z,
       });
       box.scrollTop = 0;
