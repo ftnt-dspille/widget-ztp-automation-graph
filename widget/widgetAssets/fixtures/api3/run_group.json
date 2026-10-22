@@ -1,0 +1,20 @@
+{
+  "@id": "/api/3/ztpf_run_groups/rg-1",
+  "@type": "ZtpfRunGroup",
+  "uuid": "rg-1",
+  "id": 1,
+  "name": "ztpf-9000000001",
+  "ztpfRunning": true,
+  "status": {
+    "@id": "/api/3/picklists/1f7e18dc-5763-4bd7-955c-0dd728a2cb6e",
+    "@type": "Picklist",
+    "itemValue": "Running",
+    "orderIndex": 1,
+    "color": "#07b7f6"
+  },
+  "totalSteps": 7,
+  "totalDevices": 1,
+  "totalStepsComplete": 2,
+  "totalRunningTime": "1m 10s",
+  "totalRunningTimeSeconds": 70
+}

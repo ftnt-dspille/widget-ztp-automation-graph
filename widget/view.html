@@ -11,8 +11,8 @@
      ztpGraph.js is the typed pure-logic module (namespace global, no define).
      Path prefix is <name>-<version>/widgetAssets/...; `widget bump` rewrites the
      version segment on a bump (lint `stale-version-ref` flags a mismatch). -->
-<script src="ztpAutomationGraph-1.0.44/widgetAssets/js/graph-bundle.js"></script>
-<script src="ztpAutomationGraph-1.0.44/widgetAssets/js/ztpGraph.js"></script>
+<script src="ztpAutomationGraph-1.0.46/widgetAssets/js/graph-bundle.js"></script>
+<script src="ztpAutomationGraph-1.0.46/widgetAssets/js/ztpGraph.js"></script>
 <style>
 /* Inlined (not <link>) so the harness applies it -- Angular $compile does not load
    <link> tags in templates, and the harness auto-injects only widgetAssets .js.
@@ -30,7 +30,16 @@
 .ztp-ag__mode--completed { background: #34ca46; color: #1f2933; }
 .ztp-ag__mode--blocked { background: #b1ae06; color: #1f2933; }
 .ztp-ag__mode--failed { background: #ff0000; }
+.ztp-ag__mode--pending { background: #b517ef; }
+.ztp-ag__mode--new { background: #b6a6b4; color: #1f2933; }
+.ztp-ag__mode--reviewing { background: #b1ae06; color: #1f2933; }
+.ztp-ag__mode--stopped { background: #808080; }
 .ztp-ag__rungrp { font-size: 11px; color: #52606d; background: #f0f2f5; padding: 2px 8px; border-radius: 10px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ztp-ag__refresh { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 10px; border: 1px solid #cbd2d9; background: #fff; color: #3a4657; cursor: pointer; line-height: 16px; }
+.ztp-ag__refresh:hover { border-color: #9aa5b4; }
+.ztp-ag__refresh[disabled] { cursor: default; opacity: .7; }
+.ztp-ag__refresh-icon--spin { animation: ztp-ag-spin .8s linear infinite; }
+@keyframes ztp-ag-spin { to { transform: rotate(360deg); } }
 .ztp-ag__legend { display: flex; flex-wrap: wrap; gap: 12px; padding: 8px 2px; font-size: 11px; color: #52606d; }
 .ztp-ag__legend-item { display: inline-flex; align-items: center; gap: 5px; }
 .ztp-ag__dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
@@ -81,6 +90,8 @@
 .ztp-ag--dark .ztp-ag__legend,
 .ztp-ag--dark .ztp-ag__state { color: #9aa5b4; }
 .ztp-ag--dark .ztp-ag__rungrp { color: #c3cad6; background: #2b3648; }
+.ztp-ag--dark .ztp-ag__refresh { background: transparent; border-color: #3a4657; color: #c3cad6; }
+.ztp-ag--dark .ztp-ag__refresh:hover { border-color: #5b6675; }
 .ztp-ag--dark .ztp-ag__cy { background: #171e29; border-color: #2b3648; }
 .ztp-ag--dark .ztp-ag__modal { background: #1f2836; border-color: #2b3648; color: #e4e7eb; }
 .ztp-ag--dark .ztp-ag__modal-head,
@@ -100,8 +111,17 @@
       <span class="ztp-ag__device" data-ng-if="deviceName" data-testid="ztp-ag-device">{{ deviceName }}</span>
     </div>
     <div class="ztp-ag__badges">
-      <span class="ztp-ag__mode ztp-ag__mode--{{mode}}" data-ng-if="mode!=='empty'" data-testid="ztp-ag-mode">{{ mode }}</span>
+      <span class="ztp-ag__mode ztp-ag__mode--{{mode}}" data-ng-if="mode!=='empty'" data-ng-style="statusStyle" data-testid="ztp-ag-mode">{{ statusLabel || mode }}</span>
       <span class="ztp-ag__rungrp" data-ng-if="runGroup" data-testid="ztp-ag-rungrp">{{ runGroup }}</span>
+      <button type="button" class="ztp-ag__refresh" data-ng-click="refreshNow()" data-ng-disabled="refreshing"
+              title="{{ lastUpdated ? 'Updated ' + (lastUpdated | date:'mediumTime') + '. ' : '' }}Re-read the step statuses now"
+              aria-label="Refresh step statuses" data-testid="ztp-ag-refresh">
+        <svg class="ztp-ag__refresh-icon" data-ng-class="{'ztp-ag__refresh-icon--spin': refreshing}" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+          <path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+          <path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>Refresh</span>
+      </button>
     </div>
   </div>
 
@@ -120,7 +140,7 @@
       <div class="ztp-ag__cy" data-ng-style="{ height: graphHeightPx }">
         <div id="ztp-cy" class="ztp-ag__cy-inner"></div>
       </div>
-      <div class="ztp-ag__hint" data-ng-if="mode==='queued'">Drag nodes to reorder (read-only preview -- saving order is not yet enabled).</div>
+      <div class="ztp-ag__hint" data-ng-if="mode==='queued' || mode==='pending'">Drag nodes to reorder (read-only preview -- saving order is not yet enabled).</div>
     </div>
   </div>
 
@@ -141,6 +161,8 @@
       </div>
       <dl class="ztp-ag__modal-body">
         <dt>Status</dt><dd data-testid="ztp-ag-modal-status">{{ selectedStep.status }}</dd>
+        <dt data-ng-if="selectedStep.duration">Took</dt>
+        <dd data-ng-if="selectedStep.duration" data-testid="ztp-ag-modal-duration">{{ selectedStep.duration }}</dd>
         <dt data-ng-if="selectedStep.runGroup">Run group</dt>
         <dd data-ng-if="selectedStep.runGroup">{{ selectedStep.runGroup }}</dd>
         <dt data-ng-if="selectedStep.error">Error</dt>

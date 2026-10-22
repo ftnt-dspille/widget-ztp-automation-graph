@@ -19,9 +19,14 @@ const fs = require('fs');
 const { test, expect } = require('@playwright/test');
 const { waitForRender } = require('../../../../fortisoar-widget-harness/tests/e2e/_render');
 
-const HARNESS = 'http://localhost:14401';
+const HARNESS = `http://localhost:${Number(process.env.E2E_BASE_PORT) || 14401}`;
 const STEPS_FIXTURE = JSON.parse(fs.readFileSync(path.resolve(
   __dirname, '../../widget/widgetAssets/fixtures/api3/ztpf_device_automation_steps.json'
+), 'utf8'));
+// The run-group record the device's ztpfArtifact names. The harness's generic
+// /api/3/<module>/<id> route would answer with the DEVICE fixture, so route it.
+const GROUP_FIXTURE = JSON.parse(fs.readFileSync(path.resolve(
+  __dirname, '../../widget/widgetAssets/fixtures/api3/run_group.json'
 ), 'utf8'));
 
 async function resolveId(request) {
@@ -42,6 +47,8 @@ test.describe('ztpAutomationGraph', () => {
     // a HERMETIC-MISS and the run fails in globalTeardown).
     await page.route('**/api/3/ztpf_device_automation_steps**', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(STEPS_FIXTURE) }));
+    await page.route('**/api/3/ztpf_run_groups/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(GROUP_FIXTURE) }));
     await page.addInitScript((args) => {
       localStorage.setItem('harness.widget', args.widgetId);
       localStorage.setItem('harness.ctx', 'viewpanel');
@@ -59,6 +66,8 @@ test.describe('ztpAutomationGraph', () => {
     await expect(page.getByTestId('ztp-automation-graph-root')).toBeVisible();
     // The running scenario fixture -> mode badge "running", device + run-group.
     await expect(page.getByTestId('ztp-ag-mode')).toHaveClass(/\bztp-ag__mode--running\b/);
+    // The badge text is the run group's status, not the internal mode name.
+    await expect(page.getByTestId('ztp-ag-mode')).toHaveText(/^running$/i);
     await expect(page.getByTestId('ztp-ag-device')).toBeVisible();
     await expect(page.getByTestId('ztp-ag-rungrp')).toHaveText('ztpf-9000000001');
   });
@@ -83,7 +92,7 @@ test.describe('ztpAutomationGraph', () => {
     const legend = page.getByTestId('ztp-ag-legend');
     await expect(legend).toBeVisible();
     await expect(legend.locator('.ztp-ag__legend-item')).toHaveText(
-      ['Input Needed', 'Queued', 'Running', 'Complete', 'Fail', 'Cancelled']);
+      ['Input Needed', 'Queued', 'Running', 'Cancel', 'Complete', 'Fail']);
   });
 
   test('does not show the queued reorder hint in running mode', async ({ page }) => {
@@ -260,6 +269,19 @@ test.describe('ztpAutomationGraph', () => {
     expect(byStep[1].img).not.toBe(byStep[2].img);
   });
 
+  test('a completed step shows how long it took, on the node and in the modal', async ({ page }) => {
+    await mount(page);
+    const byStep = await page.evaluate(() => {
+      const out = {};
+      window.__ztpCy.nodes().forEach((n) => { out[n.data('stepNumber')] = n.data('label'); });
+      return out;
+    });
+    expect(byStep[1]).toMatch(/\n5s$/);          // Complete, 5s between start and stop
+    expect(byStep[6]).not.toMatch(/\n/);         // Running: no duration yet
+    await page.evaluate(() => window.__ztpCy.nodes().filter((n) => n.data('stepNumber') === 1)[0].emit('tap'));
+    await expect(page.getByTestId('ztp-ag-modal-duration')).toHaveText('5s');
+  });
+
   test('a failed step is terminal: the pulse does not stick to it', async ({ page }) => {
     // isTerminal tested for "Failed" while the picklist value is "Fail", so a
     // failed step never counted as finished -- currentStep() kept returning it
@@ -268,5 +290,50 @@ test.describe('ztpAutomationGraph', () => {
     const cur = await page.evaluate(() => window.__ztpCy.nodes()
       .filter((n) => n.data('isCurrent')).map((n) => n.data('stepNumber')));
     expect(cur).toEqual([6]);   // the Running step, not the Fail at step 2
+  });
+  // Refresh re-reads now (no waiting for the poll), and the redraw leaves no
+  // trace of the previous read: the heartbeat moves to the step that now says
+  // Running, every ring takes its new status colour, and the old current step
+  // drops the thick ring a stopped pulse leaves behind.
+  test('Refresh re-reads the steps and repaints status, colour and heartbeat', async ({ page }) => {
+    await mount(page);
+    const before = await page.evaluate(() => window.__ztpCy.nodes()
+      .filter((n) => n.data('isCurrent')).map((n) => n.data('stepNumber')));
+    expect(before).toEqual([6]);
+
+    const advanced = JSON.parse(JSON.stringify(STEPS_FIXTURE));
+    for (const m of advanced['hydra:member']) {
+      // As the box does it: `status` moves on, queueStatus stays at Running.
+      if (m.uuid === 'step-uuid-6') Object.assign(m, { stepDone: true,
+        status: Object.assign({}, m.status, { itemValue: 'Complete', color: '#34ca46' }) });
+      if (m.uuid === 'step-uuid-7') {
+        m.status = Object.assign({}, m.status, { itemValue: 'Running', color: '#07b7f6' });
+        m.queueStatus = Object.assign({}, m.queueStatus, { itemValue: 'Running', color: '#07b7f6' });
+      }
+    }
+    let reads = 0;
+    await page.unroute('**/api/3/ztpf_device_automation_steps**');
+    await page.route('**/api/3/ztpf_device_automation_steps**', (route) => {
+      reads++;
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(advanced) });
+    });
+
+    await page.getByTestId('ztp-ag-refresh').click();
+    await expect.poll(() => reads).toBeGreaterThan(0);
+    await page.waitForFunction(() => window.__ztpCy.nodes()
+      .filter((n) => n.data('isCurrent')).map((n) => n.data('stepNumber')).join() === '7');
+
+    const byStep = await page.evaluate(() => {
+      const out = {};
+      window.__ztpCy.nodes().forEach((n) => {
+        out[n.data('stepNumber')] = { status: n.data('status'), ring: n.style('border-color'),
+          width: parseFloat(n.style('border-width')), current: n.hasClass('current') };
+      });
+      return out;
+    });
+    expect(byStep[6]).toMatchObject({ status: 'Complete', ring: 'rgb(52,202,70)', current: false });
+    expect(byStep[6].width).toBe(4);   // base ring: no width left over from the pulse
+    expect(byStep[7]).toMatchObject({ status: 'Running', ring: 'rgb(7,183,246)', current: true });
+    await expect(page.getByTestId('ztp-ag-refresh')).toBeEnabled();
   });
 });

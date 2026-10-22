@@ -192,17 +192,28 @@ describe("ztpGraph.filterLatestRunGroup", () => {
   test("empty input -> empty", () => {
     expect(zg.filterLatestRunGroup([], null)).toEqual([]);
   });
-  // Regression: the artifact is read once when the panel opens, so on a page left
-  // open across two runs it names the PREVIOUS group. A newer group in the steps
-  // must win, or the finished run stays on screen while the new one queues.
-  test("a newer run-group in the steps beats a stale artifact.ztfGroup", () => {
+  // The artifact names the device's last run group and is authoritative: the
+  // device is re-read every poll, so it is never a page-load leftover. (It used
+  // to lose to the newest group in the steps, back when it WAS read once.)
+  test("the artifact's group wins over a newer group in the steps", () => {
     const rg2 = "ztpf-9000000002";
     const withNew = steps.concat([
       step({ uuid: "n1", stepNumber: 1, ztpfRunGroups: { name: rg2 } }),
       step({ uuid: "n2", stepNumber: 2, ztpfRunGroups: { name: rg2 } }),
     ]);
     const out = zg.filterLatestRunGroup(withNew, { ztfGroup: rg1 });
-    expect(out.map(s => s.uuid)).toEqual(["n1", "n2"]);
+    expect(out.map(s => s.uuid)).toEqual(["a", "b"]);
+  });
+  test("matches the artifact by fqid when the step's group name differs", () => {
+    const out = zg.filterLatestRunGroup([
+      step({ uuid: "x", ztpfRunGroups: { "@id": "/api/3/ztpf_run_groups/g9", uuid: "g9", name: "other" } }),
+      step({ uuid: "a", ztpfRunGroups: { name: rg1 } }),
+    ], { ztfGroup_fqid: "/api/3/ztpf_run_groups/g9" });
+    expect(out.map(s => s.uuid)).toEqual(["x"]);
+  });
+  test("group-less steps are never part of a run group", () => {
+    const out = zg.filterLatestRunGroup([step({ uuid: "loose", ztpfRunGroups: null })], null);
+    expect(out).toEqual([]);
   });
   test("an artifact naming a group with no steps falls back to the newest real one", () => {
     const out = zg.filterLatestRunGroup(steps, { ztfGroup: "ztpf-8000000000" });
@@ -254,12 +265,25 @@ describe("ztpGraph.currentStep", () => {
     ];
     expect(zg.currentStep(steps).uuid).toBe("d");
   });
-  test("no running -> first non-terminal by stepNumber", () => {
+  // The heartbeat goes only on a step whose status says Running. The old
+  // fallback ("first non-terminal") pulsed a Queued node while the status said
+  // something else was running.
+  test("no Running step -> null (no heartbeat on a Queued/Ready step)", () => {
     const steps = [
       step({ uuid: "c", stepNumber: 1, queueStatus: { itemValue: "Complete" } }),
       step({ uuid: "e", stepNumber: 3, queueStatus: { itemValue: "Queued" } }),
     ];
-    expect(zg.currentStep(steps).uuid).toBe("e");
+    expect(zg.currentStep(steps)).toBeNull();
+  });
+  // Live on the ZTPF box: a step of a crashed run keeps Running with stepDone
+  // true. A live Running step wins over it, whatever the step numbers.
+  test("a Running step not marked done wins over a stale Running one", () => {
+    const steps = [
+      step({ uuid: "stale", stepNumber: 2, stepDone: true, queueStatus: { itemValue: "Running" } }),
+      step({ uuid: "live", stepNumber: 5, stepDone: false, queueStatus: { itemValue: "Running" } }),
+    ];
+    expect(zg.currentStep(steps).uuid).toBe("live");
+    expect(zg.currentStep([steps[0]]).uuid).toBe("stale");
   });
   test("all terminal -> null", () => {
     const steps = [step({ queueStatus: { itemValue: "Complete" } })];
@@ -317,5 +341,215 @@ describe("ztpGraph.deepLinkUrl + errorMessage", () => {
   test("errorMessage pulls outputSourceData.output.msg", () => {
     expect(zg.errorMessage({ outputSourceData: { output: { error: true, msg: "boom" } } })).toBe("boom");
     expect(zg.errorMessage({ outputSourceData: null })).toBe("");
+  });
+});
+
+describe("ztpGraph.selectView", () => {
+  const G = "ztpf-1791307913";
+  const grouped = (uuid, n, status) => step({ uuid, stepNumber: n, stepDone: status === "Complete",
+    queueStatus: { itemValue: status }, ztpfRunGroups: { "@id": "/api/3/ztpf_run_groups/g176", uuid: "g176", name: G } });
+  const loose = (uuid, n, done) => step({ uuid, stepNumber: n, stepDone: done, ztpfRunGroups: null,
+    queueStatus: { itemValue: done ? "Complete" : "New" } });
+  const ART = { ztfGroup: G, ztfGroup_id: 176, ztfGroup_fqid: "/api/3/ztpf_run_groups/g176" };
+
+  test("steps with no run group and stepDone false are drawn as pending", () => {
+    const v = zg.selectView([grouped("a", 1, "Complete"), loose("p2", 2, false), loose("p1", 1, false)], ART);
+    expect(v.kind).toBe("pending");
+    expect(v.steps.map((s) => s.uuid)).toEqual(["p1", "p2"]);
+    expect(v.groupName).toBe("");
+  });
+  // Seen live: a device with 40 group-less steps, every one stepDone true.
+  // That is history, not a pending run, and must not hide the last group.
+  test("group-less steps that are done are not pending", () => {
+    const v = zg.selectView([loose("old", 1, true), grouped("a", 1, "Complete")], ART);
+    expect(v.kind).toBe("group");
+    expect(v.steps.map((s) => s.uuid)).toEqual(["a"]);
+    expect(v.groupName).toBe(G);
+  });
+  test("no pending -> the artifact's run group", () => {
+    const v = zg.selectView([grouped("b", 2, "Queued"), grouped("a", 1, "Complete")], ART);
+    expect(v.kind).toBe("group");
+    expect(v.steps.map((s) => s.uuid)).toEqual(["a", "b"]);
+  });
+  test("nothing to draw -> empty", () => {
+    expect(zg.selectView([], ART).kind).toBe("empty");
+    expect(zg.selectView([loose("old", 1, true)], null).kind).toBe("empty");
+  });
+});
+
+describe("ztpGraph.runGroupIri", () => {
+  test("prefers the artifact's fqid", () => {
+    expect(zg.runGroupIri({ ztfGroup_fqid: "/api/3/ztpf_run_groups/g1" }, [])).toBe("/api/3/ztpf_run_groups/g1");
+  });
+  test("falls back to the step's expanded run group", () => {
+    expect(zg.runGroupIri({}, [step({ ztpfRunGroups: { "@id": "/api/3/ztpf_run_groups/g2", name: "x" } })]))
+      .toBe("/api/3/ztpf_run_groups/g2");
+    expect(zg.runGroupIri(null, [step({ ztpfRunGroups: { uuid: "g3", name: "x" } })]))
+      .toBe("/api/3/ztpf_run_groups/g3");
+  });
+  test("ignores an fqid that is not a run-group IRI", () => {
+    expect(zg.runGroupIri({ ztfGroup_fqid: "/api/3/ztpf_run_groups?id=1" }, [])).toBe("");
+  });
+});
+
+describe("ztpGraph.groupStatus", () => {
+  const pl = (v) => ({ itemValue: v });
+  const done = [step({ queueStatus: pl("Complete") })];
+  test("ztpfRunning true -> running", () => {
+    const st = zg.groupStatus({ ztpfRunning: true, status: pl("Running") }, done);
+    expect(st).toEqual({ mode: "running", label: "Running", color: "", running: true });
+  });
+  // The reported bug: the badge said RUNNING over a group whose ztpfRunning was
+  // false. The flag decides, whatever the status picklist (or the steps) say.
+  test("status Running but ztpfRunning false -> NOT running", () => {
+    const st = zg.groupStatus({ ztpfRunning: false, status: pl("Running") },
+      [step({ queueStatus: pl("Running") }), step({ queueStatus: pl("Queued") })], true);
+    expect(st.running).toBe(false);
+    expect(st.mode).toBe("stopped");
+  });
+  test("a finished group shows its own status", () => {
+    expect(zg.groupStatus({ ztpfRunning: false, status: pl("Complete") }, done))
+      .toEqual({ mode: "completed", label: "Complete", color: "", running: false });
+    expect(zg.groupStatus({ ztpfRunning: false, status: pl("Fail") }, done).mode).toBe("failed");
+    expect(zg.groupStatus({ ztpfRunning: false, status: pl("Reviewing") }, done).label).toBe("Reviewing");
+    expect(zg.groupStatus({ ztpfRunning: false, status: pl("New") }, done).mode).toBe("new");
+  });
+  // Live on .81: the picklist there has Fail Detected / Abort Detected, not
+  // Fail. The badge shows the box's own value and colour, whatever it is.
+  test("a status value this code has never seen is shown verbatim, in its colour", () => {
+    const fd = zg.groupStatus({ ztpfRunning: false, status: { itemValue: "Fail Detected", color: "#ff0000" } }, done);
+    expect(fd).toEqual({ mode: "failed", label: "Fail Detected", color: "#ff0000", running: false });
+    const ab = zg.groupStatus({ ztpfRunning: false, status: { itemValue: "Abort Detected", color: "#f86b6b" } }, done);
+    expect(ab.label).toBe("Abort Detected");
+    expect(ab.mode).toBe("stopped");
+  });
+  test("badgeTextColor picks text that reads on the background", () => {
+    expect(zg.badgeTextColor("#ffffff")).toBe("#1f2933");   // .81's New is white
+    expect(zg.badgeTextColor("#48f209")).toBe("#1f2933");
+    expect(zg.badgeTextColor("#ff0000")).toBe("#ffffff");
+    expect(zg.badgeTextColor("nope")).toBe("");
+  });
+  // The step's embedded group copy carries status as a bare IRI: unreadable, so
+  // the steps decide -- but never "running" while the flag is off.
+  test("unreadable status falls back to the steps", () => {
+    const g = { ztpfRunning: false, status: "/api/3/picklists/abc" };
+    expect(zg.groupStatus(g, done).mode).toBe("completed");
+    expect(zg.groupStatus(g, [step({ queueStatus: pl("Fail") })]).mode).toBe("failed");
+  });
+  test("no group at all -> the device flag decides, while a step is unfinished", () => {
+    const live = [step({ queueStatus: pl("Complete") }), step({ queueStatus: pl("Queued") })];
+    expect(zg.groupStatus(null, live, true).running).toBe(true);
+    expect(zg.groupStatus(null, done, false).mode).toBe("completed");
+    // Every step finished: a latched device flag does not make it running.
+    expect(zg.groupStatus(null, done, true).running).toBe(false);
+  });
+  // The reported bug, as it sits on the ZTPF box: 69 run groups read
+  // ztpfRunning true with status Complete or Fail, weeks after they ended.
+  // The status is written when the run ends; the flag is never cleared.
+  test("ztpfRunning true but status Complete/Fail -> NOT running", () => {
+    const stuck = [step({ queueStatus: pl("Complete") }), step({ stepDone: true, queueStatus: pl("Running") })];
+    const c = zg.groupStatus({ ztpfRunning: true, status: { itemValue: "Complete", color: "#48f209" } }, stuck);
+    expect(c).toEqual({ mode: "completed", label: "Complete", color: "#48f209", running: false });
+    expect(zg.groupStatus({ ztpfRunning: true, status: pl("Fail") }, stuck).running).toBe(false);
+    expect(zg.groupStatus({ ztpfRunning: true, status: pl("Reviewing") }, stuck).running).toBe(false);
+  });
+  test("ztpfRunning true + unreadable status: running only while a step is unfinished", () => {
+    const g = { ztpfRunning: true, status: "/api/3/picklists/abc" };
+    expect(zg.groupStatus(g, done).running).toBe(false);
+    expect(zg.groupStatus(g, [step({ queueStatus: pl("Running") })]).running).toBe(true);
+  });
+});
+
+describe("ztpGraph.stepDurationSeconds + formatDuration", () => {
+  const at = (status, a, b) => step({ queueStatus: { itemValue: status }, stepStartTimestamp: a, stepStopTimestamp: b });
+  test("a Complete step reports stop - start", () => {
+    expect(zg.stepDurationSeconds(at("Complete", 1000, 1157))).toBe(157);
+  });
+  test("not complete, missing or inverted timestamps -> null", () => {
+    expect(zg.stepDurationSeconds(at("Running", 1000, 1157))).toBeNull();
+    expect(zg.stepDurationSeconds(at("Complete", null, 1157))).toBeNull();
+    expect(zg.stepDurationSeconds(at("Complete", 1200, 1100))).toBeNull();
+  });
+  test("formats like the run group's totalRunningTime", () => {
+    expect(zg.formatDuration(0)).toBe("0s");
+    expect(zg.formatDuration(42)).toBe("42s");
+    expect(zg.formatDuration(157)).toBe("2m 37s");
+    expect(zg.formatDuration(120)).toBe("2m");
+    expect(zg.formatDuration(3840)).toBe("1h 4m");
+    expect(zg.formatDuration(null)).toBe("");
+  });
+  test("a completed node's label carries its duration; others do not", () => {
+    const g = zg.toElements([
+      step({ uuid: "c", stepNumber: 1, name: "one", queueStatus: { itemValue: "Complete" }, stepStartTimestamp: 10, stepStopTimestamp: 52 }),
+      step({ uuid: "r", stepNumber: 2, name: "two", queueStatus: { itemValue: "Running" }, stepStartTimestamp: 52 }),
+    ], { mode: "running" });
+    expect(g.nodes[0].data.label).toBe("1. one\n42s");
+    expect(g.nodes[0].data.duration).toBe("42s");
+    expect(g.nodes[1].data.label).toBe("2. two");
+  });
+});
+
+describe("ztpGraph.toElements noCurrent + pending", () => {
+  const steps = [step({ uuid: "r", stepNumber: 1, queueStatus: { itemValue: "Running" } })];
+  test("noCurrent flags no node current (a stopped group does not pulse)", () => {
+    const g = zg.toElements(steps, { mode: "stopped", noCurrent: true });
+    expect(g.nodes[0].data.isCurrent).toBe(false);
+    expect(g.nodes[0].classes).not.toContain("current");
+  });
+  test("pending steps are grabbable, like queued", () => {
+    expect(zg.toElements(steps, { mode: "pending" }).nodes[0].grabbable).toBe(true);
+  });
+});
+
+// The step record's status is `status`. queueStatus stops at Running when the
+// step starts: live on the ZTPF box, 1013 of 1982 steps read status Complete
+// with queueStatus Running. Reading queueStatus drew a finished run as all
+// Running, cyan, with the heartbeat on step 1.
+describe("ztpGraph status field: `status` wins over queueStatus", () => {
+  const pl = (v, color, orderIndex) => ({ itemValue: v, color, orderIndex });
+  const RUN = pl("Running", "#07b7f6", 5);
+  test("a finished step reads its `status`, not the stuck queueStatus", () => {
+    const s = step({ status: pl("Complete", "#34ca46", 10), queueStatus: RUN, stepDone: true });
+    const si = zg.statusInfo(s);
+    expect(si.value).toBe("Complete");
+    expect(si.color).toBe("#34ca46");
+    expect(si.isTerminal).toBe(true);
+    expect(si.isRunning).toBe(false);
+  });
+  test("no `status` -> queueStatus is the fallback", () => {
+    expect(zg.statusInfo(step({ queueStatus: RUN })).value).toBe("Running");
+    expect(zg.statusInfo(step({ status: null, queueStatus: RUN })).value).toBe("Running");
+  });
+  test("a finished run whose queueStatus all reads Running: no heartbeat, completed", () => {
+    const steps = [1, 2, 3].map((n) => step({ uuid: "s" + n, stepNumber: n, stepDone: true,
+      status: pl("Complete", "#34ca46", 10), queueStatus: RUN }));
+    expect(zg.currentStep(steps)).toBeNull();
+    expect(zg.deriveGraphMode(steps, false)).toBe("completed");
+    expect(zg.toElements(steps, { mode: "completed" }).nodes.every((n) => !n.data.isCurrent)).toBe(true);
+  });
+  test("mid-run: the heartbeat is on the step whose `status` is Running", () => {
+    const steps = [
+      step({ uuid: "a", stepNumber: 1, stepDone: true, status: pl("Complete"), queueStatus: RUN }),
+      step({ uuid: "b", stepNumber: 2, status: RUN, queueStatus: RUN }),
+      step({ uuid: "c", stepNumber: 3, status: pl("Queued"), queueStatus: pl("Queued") }),
+    ];
+    expect(zg.currentStep(steps).uuid).toBe("b");
+  });
+  test("the box's full picklist: Abort fails, Cancel cancels, Waiting* is in progress", () => {
+    const at = (v) => zg.statusInfo(step({ status: pl(v) }));
+    expect(at("Abort")).toMatchObject({ isTerminal: true, isFailed: true, badge: "fail" });
+    expect(at("Cancel")).toMatchObject({ isTerminal: true, isFailed: false, badge: "cancelled" });
+    for (const v of ["Waiting", "Waiting Check", "Waiting Timer"]) {
+      expect(at(v)).toMatchObject({ isTerminal: false, isRunning: true });
+    }
+    expect(at("Waiting Check").color).toBe("#7628e9");   // fallback table colour
+  });
+  test("Running beats Waiting for the heartbeat", () => {
+    const steps = [
+      step({ uuid: "w", stepNumber: 1, status: pl("Waiting Check") }),
+      step({ uuid: "r", stepNumber: 2, status: RUN }),
+    ];
+    expect(zg.currentStep(steps).uuid).toBe("r");
+    expect(zg.currentStep([steps[0]]).uuid).toBe("w");
   });
 });

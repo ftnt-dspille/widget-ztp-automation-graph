@@ -13,6 +13,7 @@ require("../widget/view.controller.js");
 const zg = require("../widget/widgetAssets/js/ztpGraph.js");
 const DEVICE = require("../widget/widgetAssets/fixtures/api3/record.json");
 const STEPS = require("../widget/widgetAssets/fixtures/api3/ztpf_device_automation_steps.json");
+const GROUP = require("../widget/widgetAssets/fixtures/api3/run_group.json");
 
 // Derived, not hardcoded: SOAR resolves the controller as `<name><digits>DevCtrl`
 // and `widget bump` rewrites that suffix in the source. Pinning the literal here
@@ -57,7 +58,7 @@ function mockCytoscape(track) {
     pan: function (p) { if (p === undefined) return track ? track.pan : { x: 0, y: 0 }; if (track) track.pan = p; return this; },
     getElementById: function () { return { length: 0, data: function () {} }; },
     style: function () { return { json: function () { return {}; } }; },
-    layout: function (opts) { if (track) track.layout = opts; return { run: function () { if (handlers.layoutstop) handlers.layoutstop(); } }; },
+    layout: function (opts) { if (track) { track.layout = opts; track.layouts = (track.layouts || 0) + 1; } return { run: function () { if (handlers.layoutstop) handlers.layoutstop(); } }; },
     nodes: function (sel) {
       // Emulate one ".current" node so startCurrentPulse has something to pulse.
       const list = sel === ".current" ? [currentNode] : [];
@@ -65,8 +66,47 @@ function mockCytoscape(track) {
         sort: function () { return { map: function () { return []; } }; } };
     },
     destroy: function () {},
+    destroyed: function () { return false; },
+    container: function () { return document.getElementById("ztp-cy"); },
   };
   return function () { return inst; };
+}
+
+// Cytoscape the way the vendored build behaves: one instance per call, and the
+// constructor destroys the instance already registered on that container
+// (container._cyreg). A destroyed instance has no renderer, so the mutators the
+// controller calls throw what the box showed. calls[] is every instance made.
+function registryCytoscape() {
+  const calls = [];
+  const factory = function (opts) {
+    const box = opts && opts.container;
+    if (box && box._cyreg) box._cyreg.destroy();
+    let dead = false;
+    const live = function (ret) {
+      return function () {
+        if (dead) throw new TypeError("can't access property \"notify\", t is null");
+        return typeof ret === "function" ? ret.apply(this, arguments) : this;
+      };
+    };
+    const inst = {
+      on: live(), json: live(), resize: live(), fit: live(), zoom: live(), pan: live(),
+      elements: live(function () { return { boundingBox: function () { return { x1: 0, y1: 0, w: 100, h: 100 }; } }; }),
+      getElementById: live(function () { return { length: 0 }; }),
+      style: live(function () { return { json: live() }; }),
+      layout: live(function () { return { run: function () {} }; }),
+      nodes: live(function () {
+        return { forEach: function () {}, sort: function () { return { map: function () { return []; } }; } };
+      }),
+      destroy: function () { dead = true; if (box && box._cyreg === inst) box._cyreg = null; },
+      destroyed: function () { return dead; },
+      container: function () { return box; },
+    };
+    if (box) box._cyreg = inst;
+    calls.push(inst);
+    return inst;
+  };
+  factory.calls = calls;
+  return factory;
 }
 
 function makeController(overrides) {
@@ -79,15 +119,17 @@ function makeController(overrides) {
     stateParams: { id: "seed-ztp-device-1" },
     stepsResponse: STEPS,
     rejectSteps: false,
+    // Run-group records by uuid (the last IRI segment the controller GETs).
+    groups: { "rg-1": GROUP },
   }, overrides || {});
   track.bbox = o.bbox; // a test can pose the laid-out run's extent
-  const served = { body: o.stepsResponse, device: o.record };
+  const served = { body: o.stepsResponse, device: o.record, groups: o.groups };
   const urls = [];   // every step-collection URL the controller asked for
   ngModule("cybersponse", ($provide) => {
     $provide.value("config", o.config);
     $provide.value("FormEntityService", { get: () => ({ originalData: o.record }) });
     $provide.value("$state", { params: o.stateParams });
-    $provide.value("$window", { ztpGraph: zg, cytoscape: mockCytoscape(track),
+    $provide.value("$window", { ztpGraph: zg, cytoscape: o.cytoscape || mockCytoscape(track),
       open: (...a) => opened.push(a),
       setTimeout: (...a) => setTimeout(...a), clearTimeout: (...a) => clearTimeout(...a),
       getComputedStyle: (...a) => window.getComputedStyle(...a) });
@@ -102,6 +144,10 @@ function makeController(overrides) {
     // is a page-load snapshot, so ztpfRunning would never flip). Serve it from
     // `served.device` so a test can flip the flag mid-run.
     _$httpBackend_.whenGET(/ztpf_devices\//).respond(() => [200, served.device]);
+    _$httpBackend_.whenGET(/ztpf_run_groups\//).respond((method, url) => {
+      const g = served.groups[url.split("/").pop()];
+      return g ? [200, g] : [404, {}];
+    });
     if (o.rejectSteps) {
       _$httpBackend_.whenGET(/ztpf_device_automation_steps/).respond(500, "boom");
     } else {
@@ -109,7 +155,9 @@ function makeController(overrides) {
       // box returns between polls (a new run-group appearing, say).
       _$httpBackend_.whenGET(/ztpf_device_automation_steps/).respond((method, url) => {
         urls.push(url);
-        return [200, served.body];
+        // A function body answers per request (its 0-based index), so a test
+        // can give two in-flight passes different answers.
+        return [200, typeof served.body === "function" ? served.body(urls.length - 1) : served.body];
       });
     }
     _$controller_(CTRL_NAME, { $scope, config: o.config });
@@ -117,6 +165,7 @@ function makeController(overrides) {
   return { $scope, $timeout, $rootScope, opened, track, urls,
     setSteps: (body) => { served.body = body; },
     setDevice: (rec) => { served.device = rec; },
+    setGroup: (uuid, rec) => { served.groups[uuid] = rec; },
     flush: () => { $httpBackend.flush(); $timeout.flush(); } };
 }
 
@@ -342,54 +391,134 @@ describe("ztpAutomationGraph view controller", () => {
     $scope.$destroy();
   });
 
-  // Regression: FormEntityService hands back the record the PAGE loaded and never
-  // refetches it, so ztpfRunning was frozen at whatever it was when the panel
-  // opened -- on a live box the badge still read "running" over 22 Complete
-  // steps. The device is now re-read over HTTP every poll.
-  //
-  // The device GET is deliberately NOT awaited before rendering: gating the draw
-  // on it let a slow box stall the graph entirely. So the two requests race, and
-  // the guarantee is "by the next poll", not "in the same pass" -- that is what
-  // this pins. Steps stay Queued throughout so the flag is the ONLY thing that
-  // can move the mode; an all-terminal run reaches "completed" without it (see
-  // ztpGraph.test.js).
-  test("a device flag that flips on the box reaches the widget without a reload", () => {
+  // The badge follows the RUN GROUP's ztpfRunning, re-read every poll. Reported
+  // live: the last run group's steps were left at Running/Queued, the group's
+  // ztpfRunning was false, and the badge still said RUNNING. Steps stay
+  // unchanged throughout so the group record is the ONLY thing that moves.
+  test("the badge follows the run group's ztpfRunning, not the steps", () => {
     jest.useFakeTimers();
-    const G = "ztpf-1787334082-114";
-    const queued = {
-      "hydra:member": [1, 2].map((i) => ({
+    const G = "ztpf-1791307913";
+    const RG = { "@id": "/api/3/ztpf_run_groups/g176", uuid: "g176", name: G };
+    const steps = {
+      "hydra:member": [["Running", 1], ["Queued", 2]].map(([v, i]) => ({
         "@id": `/api/3/ztpf_device_automation_steps/${G}-${i}`,
-        uuid: `${G}-${i}`, id: i, stepNumber: i, name: `Step ${i}`,
-        ztpfRunGroups: { name: G },
-        queueStatus: { itemValue: "Queued", color: "#b517ef" },
+        uuid: `${G}-${i}`, id: i, stepNumber: i, name: `Step ${i}`, stepDone: false,
+        ztpfRunGroups: RG, queueStatus: { itemValue: v },
       })),
     };
-    const dev = (running) => Object.assign({}, DEVICE, { ztpfRunning: running, ztpfArtifact: null });
-    // Panel opens on a dispatched run: steps not started, but the flag says go.
-    const c = makeController({ record: dev(true), stepsResponse: queued });
+    const group = (running, status) => Object.assign({}, RG,
+      { ztpfRunning: running, status: { itemValue: status } });
+    const record = Object.assign({}, DEVICE, { ztpfRunning: false,
+      ztpfArtifact: { ztfGroup: G, ztfGroup_id: 176, ztfGroup_fqid: RG["@id"] } });
+    const c = makeController({ record, stepsResponse: steps, groups: { g176: group(true, "Running") } });
     c.flush();
     expect(c.$scope.mode).toBe("running");
+    expect(c.$scope.statusLabel).toBe("Running");
+    expect(c.track.plays).toBeGreaterThan(0);      // the running step pulses
 
-    // The box clears the flag. Two polls, so the assertion holds whichever way
-    // the device/steps requests race within a single pass.
-    c.setDevice(dev(false));
-    for (let i = 0; i < 2; i++) {
-      jest.advanceTimersByTime(6000);
-      c.$rootScope.$digest();
-      c.flush();
-    }
-    expect(c.$scope.mode).toBe("queued");
+    // The box clears the group's flag; its status is left at Running.
+    c.setGroup("g176", group(false, "Running"));
+    jest.advanceTimersByTime(6000);
+    c.$rootScope.$digest();
+    c.flush();
+    expect(c.$scope.mode).not.toBe("running");
+    expect(c.$scope.statusLabel).not.toBe("Running");
+
+    // ...and when it lands on Complete, the badge says so.
+    c.setGroup("g176", group(false, "Complete"));
+    jest.advanceTimersByTime(20000);
+    c.$rootScope.$digest();
+    c.flush();
+    expect(c.$scope.mode).toBe("completed");
+    expect(c.$scope.statusLabel).toBe("Complete");
+    expect(c.$scope.state).toBe("ready");          // the finished graph stays drawn
+    expect(c.$scope.runGroup).toBe(G);
 
     c.$scope.$destroy();
     jest.useRealTimers();
   });
 
+  // Live on the ZTPF box: 69 run groups keep ztpfRunning true with status
+  // Complete or Fail long after the run ended. The badge must show the status,
+  // and the poll must drop to the idle rate.
+  test("a latched ztpfRunning flag does not override a Complete status", () => {
+    const G = "ztpf-1787598333-118";
+    const RG = { "@id": "/api/3/ztpf_run_groups/g342", uuid: "g342", name: G };
+    const steps = { "hydra:member": [["Complete", 1], ["Running", 2]].map(([v, i]) => ({
+      "@id": `/api/3/ztpf_device_automation_steps/x${i}`, uuid: `x${i}`, stepNumber: i,
+      name: `Step ${i}`, stepDone: true, ztpfRunGroups: RG, queueStatus: { itemValue: v },
+    })) };
+    const record = Object.assign({}, DEVICE, { ztpfRunning: true,
+      ztpfArtifact: { ztfGroup: G, ztfGroup_fqid: RG["@id"] } });
+    const c = makeController({ record, stepsResponse: steps, groups: { g342: Object.assign({}, RG,
+      { ztpfRunning: true, status: { itemValue: "Complete", color: "#48f209" } }) } });
+    c.flush();
+    expect(c.$scope.mode).toBe("completed");
+    expect(c.$scope.statusLabel).toBe("Complete");
+    c.$scope.$destroy();
+  });
+
+  test("Refresh re-reads the steps now and redraws from scratch", () => {
+    jest.useFakeTimers();
+    const c = makeController();
+    c.flush();
+    const reads = c.urls.length, layouts = c.track.layouts;
+    expect(c.$scope.lastUpdated).toBeInstanceOf(Date);
+    c.$scope.refreshNow();
+    expect(c.$scope.refreshing).toBe(true);
+    c.flush();
+    expect(c.urls.length).toBe(reads + 1);          // read immediately, not on the poll timer
+    expect(c.track.layouts).toBe(layouts + 1);      // full re-layout, not an in-place patch
+    expect(c.$scope.refreshing).toBe(false);
+    expect(c.$scope.state).toBe("ready");
+    c.$scope.$destroy();
+    jest.useRealTimers();
+  });
+
+  // Two passes in flight (a poll, then a Refresh click): only the newest may
+  // land. The older one resolving last used to repaint the graph with what it
+  // read.
+  test("an older pass resolving after a newer one is dropped", () => {
+    const c = makeController();
+    c.flush();
+    const first = c.urls.length;
+    // Pass A reads the run; pass B reads staged steps with no run group. A has
+    // to fetch its run group after its steps arrive and B (pending) does not,
+    // so without the guard A lands LAST and leaves the graph drawn from A's
+    // older read.
+    const staged = { "hydra:member": [{ "@id": "/api/3/ztpf_device_automation_steps/p1", uuid: "p1",
+      stepNumber: 1, name: "Staged", stepDone: false, ztpfRunGroups: null, queueStatus: { itemValue: "New" } }] };
+    c.setSteps((i) => (i === first ? STEPS : staged));
+    c.$scope.refreshNow();      // pass A
+    c.$scope.refreshNow();      // pass B supersedes it
+    c.flush();
+    expect(c.$scope.mode).toBe("pending");
+    expect(c.$scope.refreshing).toBe(false);
+    c.$scope.$destroy();
+  });
+
+  // Rule 1: steps staged on the device with no run group (stepDone false) win
+  // over the artifact's group, and are labelled as pending.
+  test("group-less, not-done steps draw as Pending steps", () => {
+    const pending = [1, 2].map((i) => ({
+      "@id": `/api/3/ztpf_device_automation_steps/p${i}`, uuid: `p${i}`, id: 100 + i,
+      stepNumber: i, name: `Staged ${i}`, stepDone: false, ztpfRunGroups: null,
+      queueStatus: { itemValue: "New" },
+    }));
+    const body = { "hydra:member": STEPS["hydra:member"].concat(pending) };
+    const c = makeController({ stepsResponse: body });
+    c.flush();
+    expect(c.$scope.state).toBe("ready");
+    expect(c.$scope.mode).toBe("pending");
+    expect(c.$scope.statusLabel).toBe("Pending steps");
+    expect(c.$scope.runGroup).toBe("");
+    c.$scope.$destroy();
+  });
+
   // Regression: when a run FINISHES the widget used to cancel its poll timer, so a
   // second ZTPf2 run against the same device left the completed graph frozen on
-  // screen -- its steps were queueing and completing in the Active Steps grid
-  // below while the graph still drew the previous group, until someone reloaded
-  // the page. A finished run now keeps a slower idle poll and swaps itself over
-  // to the newer run-group on its own.
+  // screen until someone reloaded the page. A finished run keeps a slower idle
+  // poll; when the device's artifact moves to the new group, the graph follows.
   test("a completed run picks up the NEXT run-group without a reload", () => {
     jest.useFakeTimers();
     const OLD = "ztpf-1787256389-117", NEW = "ztpf-1787321496-117";
@@ -397,30 +526,31 @@ describe("ztpAutomationGraph view controller", () => {
       "hydra:member": [1, 2].map((i) => ({
         "@id": `/api/3/ztpf_device_automation_steps/${group}-${i}`,
         uuid: `${group}-${i}`, id: i, stepNumber: i, name: `Step ${i}`,
-        ztpfRunGroups: { name: group },
+        ztpfRunGroups: { "@id": `/api/3/ztpf_run_groups/${group}`, uuid: group, name: group },
         queueStatus: { itemValue: status, color: "#00ff00" },
       })),
     });
+    const groupRec = (name, running, status) => ({ "@id": `/api/3/ztpf_run_groups/${name}`, uuid: name,
+      name, ztpfRunning: running, status: { itemValue: status } });
+    const art = (g) => Object.assign({}, DEVICE, { ztpfRunning: false,
+      ztpfArtifact: { ztfGroup: g, ztfGroup_fqid: `/api/3/ztpf_run_groups/${g}` } });
     const done = runOf(OLD, "Complete");
-    // The device record is the one the panel loaded BEFORE the new run started:
-    // its artifact still names the old group, which is exactly the stale input
-    // that used to pin the graph.
-    const record = Object.assign({}, DEVICE, {
-      ztpfRunning: false, ztpfArtifact: { ztfGroup: OLD },
-    });
-    const c = makeController({ record: record, stepsResponse: done });
+    const c = makeController({ record: art(OLD), stepsResponse: done,
+      groups: { [OLD]: groupRec(OLD, false, "Complete"), [NEW]: groupRec(NEW, true, "Running") } });
     c.flush();
     expect(c.$scope.mode).toBe("completed");
     expect(c.$scope.runGroup).toBe(OLD);
 
-    // A new run appears on the box. Fire the idle poll (default 20s).
+    // A new run appears on the box and the device's artifact names it. Fire
+    // the idle poll (default 20s).
     c.setSteps({ "hydra:member": done["hydra:member"].concat(runOf(NEW, "Queued")["hydra:member"]) });
+    c.setDevice(art(NEW));
     jest.advanceTimersByTime(20000);
     c.$rootScope.$digest();
     c.flush();
 
     expect(c.$scope.runGroup).toBe(NEW);
-    expect(c.$scope.mode).toBe("queued");
+    expect(c.$scope.mode).toBe("running");
     expect(c.$scope.state).toBe("ready");
 
     c.$scope.$destroy();
@@ -447,6 +577,48 @@ describe("ztpAutomationGraph view controller", () => {
     jest.useRealTimers();
   });
 
+  // Regression: the platform rebuilt the widget mid-poll (pending steps claimed
+  // by a run group). The old controller's in-flight pass built a graph on the
+  // new widget's #ztp-cy, which destroyed the live widget's instance, and its
+  // next render threw "can't access property notify, t is null" until the
+  // record was reopened.
+  test("rebuilds the graph when its cytoscape instance was destroyed underneath it", () => {
+    const cyto = registryCytoscape();
+    const { $scope, flush } = makeController({ cytoscape: cyto });
+    flush();
+    expect(cyto.calls.length).toBe(1);
+    // Someone else claims the container (another controller on #ztp-cy).
+    cyto({ container: document.getElementById("ztp-cy") });
+    expect(cyto.calls[0].destroyed()).toBe(true);
+
+    $scope.refreshNow();
+    flush();
+
+    expect($scope.error).toBe("");
+    expect($scope.state).toBe("ready");
+    expect(cyto.calls.length).toBe(3);
+    expect(cyto.calls[2].destroyed()).toBe(false);
+    $scope.$destroy();
+  });
+
+  test("a destroyed controller's in-flight refresh neither renders nor polls", () => {
+    jest.useFakeTimers();
+    const cyto = registryCytoscape();
+    const c = makeController({ cytoscape: cyto });
+    c.flush();
+    expect(cyto.calls.length).toBe(1);
+
+    c.$scope.refreshNow();   // pass in flight...
+    c.$scope.$destroy();     // ...when the platform tears the widget down
+    c.flush();
+
+    // The torn-down controller built nothing on the (shared) container, so it
+    // could not destroy a newer widget's graph, and left no poll running.
+    expect(cyto.calls.length).toBe(1);
+    expect(jest.getTimerCount()).toBe(0);
+    jest.useRealTimers();
+  });
+
   // Regression: a live poll that ADVANCES the run must repaint the graph -- the
   // status ring color must track the new queueStatus and the "current" highlight
   // must move to the newly-running step. The in-place update path (same topology)
@@ -464,6 +636,7 @@ describe("ztpAutomationGraph view controller", () => {
         data: function (d) { if (d === undefined) return store[id].data; store[id].data = d; return this; },
         classes: function (c) { if (c === undefined) return store[id].classes; store[id].classes = c; return this; },
         style: function (k, v) { store[id].style[k] = v; return this; },
+        removeStyle: function (k) { delete store[id].style[k]; return this; },
         position: function () { return 0; },
         animation: function () {
           return { play: function () { return { promise: function () { return { then: function () { return this; } }; } }; }, stop: function () {} };
@@ -491,6 +664,8 @@ describe("ztpAutomationGraph view controller", () => {
         return { forEach: function (fn) { list.forEach(fn); }, sort: function () { return { map: function () { return []; } }; } };
       },
       destroy: function () {},
+      destroyed: function () { return false; },
+      container: function () { return document.getElementById("ztp-cy"); },
     };
     const factory = function (opts) { if (opts && opts.elements) seed(opts.elements); return inst; };
 
@@ -517,7 +692,7 @@ describe("ztpAutomationGraph view controller", () => {
     let $scope, $timeout, $httpBackend, $rootScope;
     ngModule("cybersponse", ($provide) => {
       $provide.value("config", {});
-      // No ztpfArtifact -> filterLatestRunGroup uses the newest group in the steps.
+      // No ztpfArtifact -> selectView falls back to the newest group in the steps.
       $provide.value("FormEntityService", { get: () => ({ originalData: { name: "Dev", uuid: "d1" } }) });
       $provide.value("$state", { params: { id: "d1" } });
       $provide.value("$window", { ztpGraph: zg, cytoscape: factory,
@@ -527,6 +702,8 @@ describe("ztpAutomationGraph view controller", () => {
     ngInject((_$rootScope_, _$controller_, _$httpBackend_, _$timeout_) => {
       $rootScope = _$rootScope_; $scope = _$rootScope_.$new(); $timeout = _$timeout_; $httpBackend = _$httpBackend_;
       $httpBackend.whenGET(/ztpf_devices\//).respond(200, { name: "Dev", uuid: "d1" });
+      $httpBackend.whenGET(/ztpf_run_groups\//).respond(200,
+        Object.assign({}, RG, { ztpfRunning: true, status: { itemValue: "Running" } }));
       $httpBackend.whenGET(/ztpf_device_automation_steps/).respond(() => [200, current]);
       _$controller_(CTRL_NAME, { $scope, config: {} });
     });
@@ -535,6 +712,11 @@ describe("ztpAutomationGraph view controller", () => {
     $httpBackend.flush(); $timeout.flush();
     expect(store.u1.classes.split(/\s+/)).toContain("current");
     expect(store.u1.data.color).toBe(RUNNING);
+
+    // A stopped pulse leaves its last border-width on the node as a bypass. The
+    // node that USED to be current kept that thick ring and read as the live
+    // step after the run moved on.
+    store.u1.style["border-width"] = 9;
 
     // Advance the run and fire the poll timer -> refresh -> in-place re-render.
     current = runB;
@@ -550,6 +732,7 @@ describe("ztpAutomationGraph view controller", () => {
     expect(store.u1.data.color).toBe(COMPLETE);
     expect(store.u1.style["border-color"]).toBe(COMPLETE);
     expect(store.u2.style["border-color"]).toBe(RUNNING);
+    expect(store.u1.style["border-width"]).toBeUndefined();
 
     $scope.$destroy();
     jest.useRealTimers();

@@ -51,18 +51,43 @@ function sweep(scenario, data) {
   console.log('[[SWEEP]] ' + JSON.stringify(Object.assign({ scenario }, data)));
 }
 
-/** Mirror of ztpGraph.filterLatestRunGroup: prefer the device artifact's
- *  ztfGroup (note the typo -- it is `ztfGroup` on the record), else the
- *  lexically greatest group name, which is chronological for ztpf-<epoch>. */
+/** Mirror of ztpGraph.selectView: group-less steps with stepDone false are
+ *  drawn as pending; else the group ztpfArtifact names (note the typo --
+ *  `ztfGroup`); else the lexically greatest group name, which is chronological
+ *  for ztpf-<epoch>. */
 function latestGroupOf(device, steps) {
   const named = groupNameOf;
-  let target = (device.ztpfArtifact && device.ztpfArtifact.ztfGroup) || '';
-  if (!target) target = steps.map(named).filter(Boolean).sort().pop() || '';
-  const kept = target ? steps.filter((s) => named(s) === target) : steps.slice();
-  return { runGroup: target, steps: kept.sort((a, b) => (a.stepNumber || 0) - (b.stepNumber || 0)) };
+  const byStep = (a, b) => (a.stepNumber || 0) - (b.stepNumber || 0);
+  const pending = steps.filter((s) => !s.ztpfRunGroups && s.stepDone !== true);
+  if (pending.length) return { runGroup: '', pending: true, steps: pending.sort(byStep) };
+  const art = device.ztpfArtifact || {};
+  const fromArt = art.ztfGroup ? steps.filter((s) => named(s) === art.ztfGroup) : [];
+  const target = fromArt.length ? art.ztfGroup : steps.map(named).filter(Boolean).sort().pop() || '';
+  const kept = target ? steps.filter((s) => named(s) === target) : [];
+  return { runGroup: target, pending: false, steps: kept.sort(byStep) };
 }
 
 const groupNameOf = (s) => (s.ztpfRunGroups && s.ztpfRunGroups.name) || '';
+
+/** The step's status as its record shows it: `status`, else `queueStatus`.
+ *  NOT queueStatus first -- ZTPf leaves queueStatus at Running after the step
+ *  finishes, and this sweep grading against it is how a graph drawing every
+ *  finished step as Running passed live. */
+const statusPl = (s) => ((s.status && s.status.itemValue) ? s.status : s.queueStatus) || null;
+const statusOf = (s) => (statusPl(s) && statusPl(s).itemValue) || '';
+
+/** Is this step part of what the widget draws for `run`? */
+const inView = (run, s) => (run.pending
+  ? (!s.ztpfRunGroups && s.stepDone !== true)
+  : groupNameOf(s) === run.runGroup);
+
+/** "#34ca46" -> "rgb(52,202,70)", the form cytoscape's style() reports. */
+const rgb = (hex) => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return '';
+  const n = parseInt(m[1], 16);
+  return `rgb(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255})`;
+};
 
 const familyOf = (triggerKey) => String(triggerKey || '').split(' ').slice(1).join(' ');
 
@@ -96,17 +121,24 @@ test.beforeAll(async ({ request }) => {
       const resp = await soar.get(`/api/3/${STEP_MODULE}?ztpfDevices=${id}&$limit=500`);
       const steps = (resp && resp['hydra:member']) || [];
       if (!steps.length) continue;
-      const { runGroup, steps: kept } = latestGroupOf(dev, steps);
+      const { runGroup, pending, steps: kept } = latestGroupOf(dev, steps);
       if (kept.length < 2) continue;
       const families = [...new Set(kept.map((s) => familyOf(s.triggerKey)).filter(Boolean))];
-      const statuses = [...new Set(kept.map((s) => (s.queueStatus && s.queueStatus.itemValue) || '').filter(Boolean))];
+      const statuses = [...new Set(kept.map(statusOf).filter(Boolean))];
       // Groups the BOX holds for this device, newest last. The widget must draw
       // the newest one; `latestGroupOf` above deliberately prefers the artifact
       // (the same stale input the widget used to trust) so the two can disagree.
       const allGroups = [...new Set(steps.map(groupNameOf).filter(Boolean))].sort();
-      const TERMINAL = new Set(['Complete', 'Fail', 'Cancelled']);
-      const isLive = kept.some((s) => !TERMINAL.has((s.queueStatus && s.queueStatus.itemValue) || ''));
-      const cand = { deviceId: id, deviceName: dev.name || id, runGroup, steps: kept, families, statuses,
+      // Live = the run GROUP says it is running. Non-terminal steps are not the
+      // same thing: a group that failed or was aborted leaves its steps parked at
+      // Running/Queued with ztpfRunning false -- the exact state the widget's
+      // badge used to misread, and a run that will never advance.
+      let isLive = false;
+      if (!pending && runGroup) {
+        const g = await soar.get('/api/3/ztpf_run_groups?name=' + encodeURIComponent(runGroup));
+        isLive = (((g && g['hydra:member']) || [])[0] || {}).ztpfRunning === true;
+      }
+      const cand = { deviceId: id, deviceName: dev.name || id, runGroup, pending, steps: kept, families, statuses,
                      allGroups, newestGroup: allGroups[allGroups.length - 1] || runGroup, isLive };
       CANDIDATES.push(cand);
       if (!best || kept.length > best.steps.length ||
@@ -124,15 +156,15 @@ test.beforeAll(async ({ request }) => {
     // device just env-skipped forever while a device that COULD grade them sat
     // right there. Each row now picks its own.
     //
-    // `advances` wants a run that is actually MOVING. Non-terminal is not the
-    // same thing: FG2 sat at Running:1/Queued:8/Complete:5 for two days and the
-    // row failed the widget for a box that had stopped. Prefer the most recently
+    // `advances` wants a run that is actually MOVING: its group's ztpfRunning is
+    // true (non-terminal steps are not enough -- FG2 sat at Running:1/Queued:8/
+    // Complete:5 for two days under a stopped group). Prefer the most recently
     // DISPATCHED live run -- group names are ztpf-<epoch>-<id>, so the newest
     // name is the freshest dispatch.
-    LIVE_RUN = CANDIDATES.filter((c) => c.isLive)
+    LIVE_RUN = CANDIDATES.filter((c) => c.isLive && !c.pending)
       .sort((a, b) => (a.newestGroup < b.newestGroup ? -1 : 1)).pop() || null;
     // `newest-group` wants a device that HOLDS several named groups.
-    GROUPS_RUN = CANDIDATES.filter((c) => c.allGroups.length >= 2)
+    GROUPS_RUN = CANDIDATES.filter((c) => !c.pending && c.allGroups.length >= 2)
       .sort((a, b) => a.allGroups.length - b.allGroups.length).pop() || null;
   } catch (e) {
     ENV_OK = false;
@@ -261,31 +293,37 @@ d('ztpAutomationGraph live sweep', () => {
 
   test('legend and badges match the statuses the box reports', async ({ page }) => {
     await mount(page);
-    const expectedBadge = { 'Input Needed': 'attention', Fail: 'fail', Cancelled: 'cancelled' };
+    const expectedBadge = { 'Input Needed': 'attention', Fail: 'fail', Abort: 'fail',
+      Cancel: 'cancelled', Cancelled: 'cancelled' };
     // Re-read the run at ASSERT time, not from the preflight snapshot. On a box
     // with installs in flight a step moves Queued -> Running between preflight and
     // render, and comparing the live legend against a stale snapshot failed the
     // widget for being CORRECT. Bracket the DOM read with a fresh GET and retry
     // while the run is still moving; a terminal run matches on the first pass.
     const soar = await makeClient();
-    let seen, statuses, byStep, ok = false;
+    let seen, statuses, byStep, recStatus, ok = false;
     for (let attempt = 0; attempt < 4 && !ok; attempt++) {
       seen = await page.evaluate(() => ({
         legend: Array.from(document.querySelectorAll('[data-testid=ztp-ag-legend] .ztp-ag__legend-item'))
           .map((el) => el.textContent.trim()),
         badges: window.__ztpCy.nodes().map((n) => [n.data('stepNumber'), n.data('badge')]),
+        nodes: window.__ztpCy.nodes().map((n) => [n.data('stepNumber'), n.data('status'),
+          n.style('border-color')]),
         mode: (document.querySelector('[data-testid=ztp-ag-mode]') || {}).textContent,
       }));
       const resp = await soar.get(`/api/3/${STEP_MODULE}?ztpfDevices=${RUN.deviceId}&$limit=300`);
       const fresh = ((resp && resp['hydra:member']) || [])
-        .filter((s) => groupNameOf(s) === RUN.newestGroup);
-      statuses = [...new Set(fresh.map((s) => (s.queueStatus && s.queueStatus.itemValue) || '').filter(Boolean))];
-      byStep = Object.fromEntries(fresh.map((s) =>
-        [s.stepNumber, expectedBadge[(s.queueStatus && s.queueStatus.itemValue)] || '']));
+        .filter((s) => inView(RUN, s));
+      statuses = [...new Set(fresh.map(statusOf).filter(Boolean))];
+      byStep = Object.fromEntries(fresh.map((s) => [s.stepNumber, expectedBadge[statusOf(s)] || '']));
+      recStatus = Object.fromEntries(fresh.map((s) => [s.stepNumber,
+        { status: statusOf(s), color: rgb((statusPl(s) || {}).color) }]));
       const sameLegend = seen.legend.length === statuses.length &&
         seen.legend.every((v) => statuses.includes(v));
       const sameBadges = seen.badges.every(([step, badge]) => badge === byStep[step]);
-      ok = sameLegend && sameBadges;
+      const sameNodes = seen.nodes.every(([step, st, ring]) => recStatus[step] &&
+        st === recStatus[step].status && (!recStatus[step].color || ring === recStatus[step].color));
+      ok = sameLegend && sameBadges && sameNodes;
       if (!ok && RUN.isLive) await page.waitForTimeout(8000);
     }
     sweep('states', { statuses, legend: seen.legend, mode: (seen.mode || '').trim(),
@@ -294,12 +332,17 @@ d('ztpAutomationGraph live sweep', () => {
     expect(new Set(seen.legend)).toEqual(new Set(statuses));
     // Badges track the box's own status values -- "Fail", not "Failed".
     for (const [step, badge] of seen.badges) expect(badge).toBe(byStep[step]);
+    // Every node shows the status its step record shows, in that status's colour.
+    for (const [step, st, ring] of seen.nodes) {
+      expect({ step, status: st }).toEqual({ step, status: recStatus[step].status });
+      if (recStatus[step].color) expect({ step, ring }).toEqual({ step, ring: recStatus[step].color });
+    }
   });
-  // 1.0.38. A device accumulates run groups; the widget must draw the NEWEST one.
-  // The old build took its target from `ztpfArtifact.ztfGroup`, read once when the
-  // panel opened -- and on this box that field is empty on every device, so the
-  // fallback was doing all the work and nothing ever proved it against real data.
-  test('the graph draws the newest run group the box holds', async ({ page }) => {
+  // A device accumulates run groups; the widget draws the one ztpfArtifact names
+  // (its LAST run group), falling back to the newest by name when the artifact
+  // is empty -- on .206 it was empty on every device, so that fallback is what
+  // this row usually grades.
+  test('the graph draws the run group the device artifact names', async ({ page }) => {
     if (!GROUPS_RUN) {
       console.warn('[[SWEEP-ENV-SKIP]] no device on this box holds two named run groups -- ' +
         'cannot grade run-group selection. Steps staged for a run that has not been ' +
@@ -310,11 +353,102 @@ d('ztpAutomationGraph live sweep', () => {
     const shown = (await page.getByTestId('ztp-ag-rungrp').textContent()).trim();
     const drawn = await page.evaluate(() =>
       [...new Set(window.__ztpCy.nodes().map((n) => n.data('runGroup')))].filter(Boolean));
-    sweep('newest-group', { device: GROUPS_RUN.deviceName, groups: GROUPS_RUN.allGroups.length,
-      newest: GROUPS_RUN.newestGroup, artifactSaid: GROUPS_RUN.runGroup, badge: shown, drawn });
-    expect(shown).toBe(GROUPS_RUN.newestGroup);
+    sweep('artifact-group', { device: GROUPS_RUN.deviceName, groups: GROUPS_RUN.allGroups.length,
+      expected: GROUPS_RUN.runGroup, newest: GROUPS_RUN.newestGroup, badge: shown, drawn });
+    expect(shown).toBe(GROUPS_RUN.runGroup);
     // ...and the badge is not describing a graph made of some other group's steps.
-    expect(drawn).toEqual([GROUPS_RUN.newestGroup]);
+    expect(drawn).toEqual([GROUPS_RUN.runGroup]);
+  });
+
+  // The reported bug: the badge read RUNNING over a run group whose ztpfRunning
+  // was false (its steps were left at Running/Queued). The badge must say
+  // running exactly when the GROUP RECORD's ztpfRunning does.
+  test('the badge says running exactly when the run group is running', async ({ page }) => {
+    if (RUN.pending || !RUN.runGroup) {
+      console.warn('[[SWEEP-ENV-SKIP]] graded device draws pending steps, not a run group');
+      test.skip(true, 'no run group drawn');
+    }
+    await mount(page);
+    const soar = await makeClient();
+    const resp = await soar.get('/api/3/ztpf_run_groups?name=' + encodeURIComponent(RUN.runGroup));
+    const group = ((resp && resp['hydra:member']) || [])[0] || {};
+    const cls = await page.getByTestId('ztp-ag-mode').getAttribute('class');
+    const label = (await page.getByTestId('ztp-ag-mode').textContent()).trim();
+    const status = (group.status && group.status.itemValue) || '';
+    sweep('group-status', { runGroup: RUN.runGroup, ztpfRunning: group.ztpfRunning, status, badge: label });
+    expect(/\bztp-ag__mode--running\b/.test(cls)).toBe(group.ztpfRunning === true);
+    // Not running: the badge is the group's own status value, verbatim (the
+    // picklist differs per box -- .81 has Fail Detected / Abort Detected).
+    if (group.ztpfRunning !== true && status && status !== 'Running') expect(label).toBe(status);
+  });
+
+  // The heartbeat (the `.current` node that pulses) belongs on the step that is
+  // working NOW: the Running step, else a Waiting one, and none at all once the
+  // run group has stopped. The mocked tier checks this against a fixture; this
+  // row checks it against the step records the box holds, sampled repeatedly
+  // while a run is live -- a short run finishes in two minutes, so a single
+  // look taken after another row has used that time grades nothing.
+  test('the heartbeat sits on the step the box says is working', async ({ page }) => {
+    test.setTimeout(300000);
+    const target = LIVE_RUN || RUN;
+    if (target.pending || !target.runGroup) {
+      console.warn('[[SWEEP-ENV-SKIP]] graded device draws pending steps, not a run group');
+      test.skip(true, 'no run group drawn');
+    }
+    await mount(page, undefined, target);
+    const soar = await makeClient();
+    const ACTIVE = { Running: 1, Waiting: 1, 'Waiting Check': 1, 'Waiting Timer': 1 };
+    const TERMINAL = { Complete: 1, Fail: 1, Abort: 1, Cancel: 1, Cancelled: 1 };
+    // Mirror of ztpGraph.currentStep: Running beats Waiting, not-stepDone beats
+    // stepDone, then the lowest step number.
+    const expectedCurrent = (steps) => {
+      let best = null, bestRank = 99;
+      for (const s of [...steps].sort((a, b) => (a.stepNumber || 0) - (b.stepNumber || 0))) {
+        const v = statusOf(s);
+        if (!ACTIVE[v]) continue;
+        const rank = (v === 'Running' ? 0 : 1) + (s.stepDone === true ? 2 : 0);
+        if (rank < bestRank) { best = s; bestRank = rank; }
+      }
+      return best ? best.stepNumber : null;
+    };
+    const sample = async () => {
+      const seen = await page.evaluate(() => window.__ztpCy.nodes('.current')
+        .map((n) => n.data('stepNumber')).sort((a, b) => a - b));
+      const resp = await soar.get(`/api/3/${STEP_MODULE}?ztpfDevices=${target.deviceId}&$limit=500`);
+      const fresh = ((resp && resp['hydra:member']) || []).filter((s) => inView(target, s));
+      const g = await soar.get('/api/3/ztpf_run_groups?name=' + encodeURIComponent(target.runGroup));
+      const group = ((g && g['hydra:member']) || [])[0] || {};
+      const gStatus = (group.status && group.status.itemValue) || '';
+      // ztpfRunning is a latch: it stays true after the run ends, so the group's
+      // status has to agree before the run counts as live (ztpGraph.groupStatus).
+      const unfinished = fresh.some((s) => s.stepDone !== true && !TERMINAL[statusOf(s)]);
+      const live = group.ztpfRunning === true && (gStatus === 'Running' || (!gStatus && unfinished));
+      const cur = live ? expectedCurrent(fresh) : null;
+      return { seen, expected: cur == null ? [] : [cur], live };
+    };
+    // A sample can straddle a step change (the box moved, the poll has not run
+    // yet), so one mismatch is noise. Three in a row is the widget.
+    const samples = [];
+    let streak = 0, worst = 0, last;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 240000) {
+      last = await sample();
+      const ok = JSON.stringify(last.seen) === JSON.stringify(last.expected);
+      samples.push((last.live ? 'L' : 'S') + (ok ? '=' : '!') + JSON.stringify(last.seen));
+      streak = ok ? 0 : streak + 1;
+      worst = Math.max(worst, streak);
+      if (!last.live && ok) break;          // run over and the graph agrees
+      await page.waitForTimeout(5000);
+    }
+    const liveMatches = samples.filter((x) => x.startsWith('L=') && x !== 'L=[]').length;
+    sweep('heartbeat', { device: target.deviceName, runGroup: target.runGroup,
+      samples: samples.length, liveMatches, worstMismatchStreak: worst, trace: samples.slice(-12) });
+    expect(worst).toBeLessThan(3);
+    expect(last.seen).toEqual(last.expected);
+    if (!liveMatches) {
+      console.warn('[[SWEEP-ENV-SKIP]] run ' + target.runGroup + ' was never live while sampled -- ' +
+        'graded only that a stopped run shows no heartbeat; placement on a working step was not observable.');
+    }
   });
 
   // 1.0.38. The load-bearing half: a run that is still moving must keep repainting
@@ -336,16 +470,16 @@ d('ztpAutomationGraph live sweep', () => {
     // behaviour.
     test.setTimeout(360000);
     if (!LIVE_RUN) {
-      console.warn('[[SWEEP-ENV-SKIP]] no device on this box has a non-terminal run -- ' +
-        'needs one caught mid-install.');
+      console.warn('[[SWEEP-ENV-SKIP]] no run group on this box has ztpfRunning=true -- ' +
+        'needs a run caught mid-install.');
       test.skip(true, 'no run in flight');
     }
     const soar = await makeClient();
     const boxSnap = async () => {
       const resp = await soar.get(`/api/3/${STEP_MODULE}?ztpfDevices=${LIVE_RUN.deviceId}&$limit=500`);
       return ((resp && resp['hydra:member']) || [])
-        .filter((x) => groupNameOf(x) === LIVE_RUN.newestGroup)
-        .map((x) => x.stepNumber + ':' + ((x.queueStatus && x.queueStatus.itemValue) || ''))
+        .filter((x) => inView(LIVE_RUN, x))
+        .map((x) => x.stepNumber + ':' + statusOf(x))
         .sort().join(',');
     };
     // Sample the box BEFORE mounting. Taken after, it misses any change that
@@ -362,11 +496,14 @@ d('ztpAutomationGraph live sweep', () => {
     // is NOT required.
     await page.evaluate(() => { window.__ztpNoReload = true; });
 
-    const deadline = 240000, step = 10000;
+    // Wall clock, not summed sleeps: each pass also re-reads up to 500 step
+    // records from the box, and counting only the sleeps ran the loop past the
+    // test's own timeout (a 6-minute FAIL that was the harness's clock).
+    const deadline = 240000, step = 10000, t0 = Date.now();
     let domAfter = domBefore, boxAfter = boxBefore, waited = 0;
-    while (waited < deadline) {
+    while (Date.now() - t0 < deadline) {
       await page.waitForTimeout(step);
-      waited += step;
+      waited = Date.now() - t0;
       domAfter = await domSnap();
       if (domAfter !== domBefore) break;          // the thing we want to see
       boxAfter = await boxSnap();
@@ -376,11 +513,11 @@ d('ztpAutomationGraph live sweep', () => {
     const survived = await page.evaluate(() => window.__ztpNoReload === true);
     const domMoved = domAfter !== domBefore;
     const boxMoved = boxAfter !== boxBefore;
-    sweep('advances', { runGroup: LIVE_RUN.newestGroup, device: LIVE_RUN.deviceName,
+    sweep('advances', { runGroup: LIVE_RUN.runGroup, device: LIVE_RUN.deviceName,
       waitedMs: waited, boxMoved, domMoved, reloaded: !survived });
 
     if (!boxMoved && !domMoved) {
-      console.warn('[[SWEEP-ENV-SKIP]] run ' + LIVE_RUN.newestGroup + ' on ' + LIVE_RUN.deviceName +
+      console.warn('[[SWEEP-ENV-SKIP]] run ' + LIVE_RUN.runGroup + ' on ' + LIVE_RUN.deviceName +
         ' did not advance a single step in ' + Math.round(waited / 1000) + 's -- the BOX is ' +
         'parked, so there was nothing for the widget to repaint. Not a widget verdict.');
       test.skip(true, 'box did not advance');
@@ -388,5 +525,42 @@ d('ztpAutomationGraph live sweep', () => {
     // The box moved. Now the widget must have moved with it, without a reload.
     expect(survived).toBe(true);
     expect(domAfter).not.toBe(domBefore);
+  });
+  // The Refresh button: one click re-reads the box now (a real request, not a
+  // repaint of what the widget already had), the button comes back enabled, the
+  // "Updated" time moves, and the graph matches the step records afterwards.
+  test('Refresh re-reads the box and redraws what it says', async ({ page }) => {
+    await mount(page);
+    const btn = page.getByTestId('ztp-ag-refresh');
+    await expect(btn).toBeEnabled({ timeout: 30000 });
+    const titleBefore = await btn.getAttribute('title');
+    // The poll may land a GET of its own in this window; wait out at least one
+    // second so the mediumTime stamp can differ.
+    await page.waitForTimeout(1500);
+    const stepsRead = page.waitForResponse((r) =>
+      r.url().includes('/api/3/' + STEP_MODULE) && r.request().method() === 'GET', { timeout: 30000 });
+    await btn.click();
+    const resp = await stepsRead;
+    await expect(btn).toBeEnabled({ timeout: 30000 });
+    await expect.poll(() => btn.getAttribute('title'), { timeout: 15000 }).not.toBe(titleBefore);
+    // Graph vs box. A moving run can step between the two reads, so re-read
+    // both a few times; a finished run matches on the first pass.
+    const soar = await makeClient();
+    let want = '', got = '', match = false;
+    for (let attempt = 0; attempt < 4 && !match; attempt++) {
+      const box = await soar.get(`/api/3/${STEP_MODULE}?ztpfDevices=${RUN.deviceId}&$limit=500`);
+      want = ((box && box['hydra:member']) || []).filter((s) => inView(RUN, s))
+        .map((s) => s.stepNumber + ':' + statusOf(s)).sort().join(',');
+      got = await page.evaluate(() => window.__ztpCy.nodes()
+        .map((n) => n.data('stepNumber') + ':' + n.data('status')).sort().join(','));
+      match = got === want;
+      if (!match) await page.waitForTimeout(8000);
+    }
+    const err = await page.locator('.ztp-ag__state--err').count();
+    sweep('refresh', { device: RUN.deviceName, http: resp.status(), titleBefore,
+      titleAfter: await btn.getAttribute('title'), matches: match });
+    expect(resp.status()).toBe(200);
+    expect(err).toBe(0);
+    expect(got).toBe(want);
   });
 });

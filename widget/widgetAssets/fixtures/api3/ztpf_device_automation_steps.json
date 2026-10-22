@@ -16,17 +16,24 @@
       "stepStartTimestamp": 1783000010,
       "stepStopTimestamp": 1783000015,
       "queueStatus": {
-        "@id": "/api/3/picklists/qs-complete",
+        "@id": "/api/3/picklists/qs-running",
         "@type": "Picklist",
-        "itemValue": "Complete",
-        "color": "#34ca46",
-        "orderIndex": 6
+        "itemValue": "Running",
+        "color": "#07b7f6",
+        "orderIndex": 5
       },
       "ztpfRunGroups": {
         "name": "ztpf-9000000001",
         "uuid": "rg-1"
       },
-      "outputSourceData": null
+      "outputSourceData": null,
+      "status": {
+        "@id": "/api/3/picklists/qs-complete",
+        "@type": "Picklist",
+        "itemValue": "Complete",
+        "color": "#34ca46",
+        "orderIndex": 10
+      }
     },
     {
       "@id": "/api/3/ztpf_device_automation_steps/step-uuid-2",
@@ -40,17 +47,24 @@
       "stepStartTimestamp": 1783000020,
       "stepStopTimestamp": 1783000025,
       "queueStatus": {
-        "@id": "/api/3/picklists/qs-fail",
+        "@id": "/api/3/picklists/qs-running",
         "@type": "Picklist",
-        "itemValue": "Fail",
-        "color": "#ff0000",
-        "orderIndex": 7
+        "itemValue": "Running",
+        "color": "#07b7f6",
+        "orderIndex": 5
       },
       "ztpfRunGroups": {
         "name": "ztpf-9000000001",
         "uuid": "rg-1"
       },
-      "outputSourceData": null
+      "outputSourceData": null,
+      "status": {
+        "@id": "/api/3/picklists/qs-fail",
+        "@type": "Picklist",
+        "itemValue": "Fail",
+        "color": "#ff0000",
+        "orderIndex": 11
+      }
     },
     {
       "@id": "/api/3/ztpf_device_automation_steps/step-uuid-3",
@@ -64,17 +78,24 @@
       "stepStartTimestamp": 1783000030,
       "stepStopTimestamp": 1783000035,
       "queueStatus": {
-        "@id": "/api/3/picklists/qs-complete",
+        "@id": "/api/3/picklists/qs-running",
         "@type": "Picklist",
-        "itemValue": "Complete",
-        "color": "#34ca46",
-        "orderIndex": 6
+        "itemValue": "Running",
+        "color": "#07b7f6",
+        "orderIndex": 5
       },
       "ztpfRunGroups": {
         "name": "ztpf-9000000001",
         "uuid": "rg-1"
       },
-      "outputSourceData": null
+      "outputSourceData": null,
+      "status": {
+        "@id": "/api/3/picklists/qs-complete",
+        "@type": "Picklist",
+        "itemValue": "Complete",
+        "color": "#34ca46",
+        "orderIndex": 10
+      }
     },
     {
       "@id": "/api/3/ztpf_device_automation_steps/step-uuid-4",
@@ -90,15 +111,22 @@
       "queueStatus": {
         "@id": "/api/3/picklists/qs-cancelled",
         "@type": "Picklist",
-        "itemValue": "Cancelled",
-        "color": "#808080",
-        "orderIndex": 8
+        "itemValue": "Cancel",
+        "color": "#9d9b97",
+        "orderIndex": 9
       },
       "ztpfRunGroups": {
         "name": "ztpf-9000000001",
         "uuid": "rg-1"
       },
-      "outputSourceData": null
+      "outputSourceData": null,
+      "status": {
+        "@id": "/api/3/picklists/qs-cancelled",
+        "@type": "Picklist",
+        "itemValue": "Cancel",
+        "color": "#9d9b97",
+        "orderIndex": 9
+      }
     },
     {
       "@id": "/api/3/ztpf_device_automation_steps/step-uuid-5",
@@ -122,7 +150,14 @@
         "name": "ztpf-9000000001",
         "uuid": "rg-1"
       },
-      "outputSourceData": null
+      "outputSourceData": null,
+      "status": {
+        "@id": "/api/3/picklists/qs-input-needed",
+        "@type": "Picklist",
+        "itemValue": "Input Needed",
+        "color": "#b1ae06",
+        "orderIndex": 2
+      }
     },
     {
       "@id": "/api/3/ztpf_device_automation_steps/step-uuid-6",
@@ -146,7 +181,14 @@
         "name": "ztpf-9000000001",
         "uuid": "rg-1"
       },
-      "outputSourceData": null
+      "outputSourceData": null,
+      "status": {
+        "@id": "/api/3/picklists/qs-running",
+        "@type": "Picklist",
+        "itemValue": "Running",
+        "color": "#07b7f6",
+        "orderIndex": 5
+      }
     },
     {
       "@id": "/api/3/ztpf_device_automation_steps/step-uuid-7",
@@ -170,7 +212,14 @@
         "name": "ztpf-9000000001",
         "uuid": "rg-1"
       },
-      "outputSourceData": null
+      "outputSourceData": null,
+      "status": {
+        "@id": "/api/3/picklists/qs-queued",
+        "@type": "Picklist",
+        "itemValue": "Queued",
+        "color": "#b517ef",
+        "orderIndex": 4
+      }
     },
     {
       "@id": "/api/3/ztpf_device_automation_steps/step-uuid-old-1",
@@ -184,17 +233,24 @@
       "stepStartTimestamp": 1783000010,
       "stepStopTimestamp": 1783000015,
       "queueStatus": {
-        "@id": "/api/3/picklists/qs-complete",
+        "@id": "/api/3/picklists/qs-running",
         "@type": "Picklist",
-        "itemValue": "Complete",
-        "color": "#34ca46",
-        "orderIndex": 6
+        "itemValue": "Running",
+        "color": "#07b7f6",
+        "orderIndex": 5
       },
       "ztpfRunGroups": {
         "name": "ztpf-9000000000",
         "uuid": "rg-0"
       },
-      "outputSourceData": null
+      "outputSourceData": null,
+      "status": {
+        "@id": "/api/3/picklists/qs-complete",
+        "@type": "Picklist",
+        "itemValue": "Complete",
+        "color": "#34ca46",
+        "orderIndex": 10
+      }
     },
     {
       "@id": "/api/3/ztpf_device_automation_steps/step-uuid-old-2",
@@ -208,17 +264,24 @@
       "stepStartTimestamp": 1783000020,
       "stepStopTimestamp": 1783000025,
       "queueStatus": {
-        "@id": "/api/3/picklists/qs-complete",
+        "@id": "/api/3/picklists/qs-running",
         "@type": "Picklist",
-        "itemValue": "Complete",
-        "color": "#34ca46",
-        "orderIndex": 6
+        "itemValue": "Running",
+        "color": "#07b7f6",
+        "orderIndex": 5
       },
       "ztpfRunGroups": {
         "name": "ztpf-9000000000",
         "uuid": "rg-0"
       },
-      "outputSourceData": null
+      "outputSourceData": null,
+      "status": {
+        "@id": "/api/3/picklists/qs-complete",
+        "@type": "Picklist",
+        "itemValue": "Complete",
+        "color": "#34ca46",
+        "orderIndex": 10
+      }
     }
   ]
 }

@@ -7,6 +7,8 @@
   "ztpfRunning": true,
   "ztpfArtifact": {
     "ztfGroup": "ztpf-9000000001",
+    "ztfGroup_id": 1,
+    "ztfGroup_fqid": "/api/3/ztpf_run_groups/rg-1",
     "total_steps": 4,
     "steps": [
       { "id": 1, "fqid": "/api/3/ztpf_device_automation_steps/step-uuid-1", "name": "Provision device", "stepNumber": 1, "action_type": "DeviceDB", "action_category": "FortiManager", "ztpf_status": "Complete", "ztpf_start_time": 1783000000, "ztpf_stop_time": 1783000010 },

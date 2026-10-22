@@ -2,9 +2,9 @@
   "name": "ztpAutomationGraph",
   "title": "ZTP Automation Step Graph",
   "subTitle": "Directed graph of a ZTP device's automation-step run-group, with live status and deep links.",
-  "version": "1.0.44",
+  "version": "1.0.46",
   "published_date": 1748908800,
-  "releaseNotes": "Fixes the phantom scrollbars 1.0.43 introduced on a graph that visibly fits. The hugged viewport is border-box with a 1px border, so its usable content area is 2px under its own width; the 4px of slack meant to keep the box larger than the surface was being folded straight back into the measurement the surface is sized from, so surface and box came out equal and both scrollbars appeared. The slack is now held back, as sizeGraph already does with its own. The framing itself is unchanged from 1.0.43: after the layout runs the viewport shrinks to the real extent of the run on both axes and in every orientation, and the graph is centred in whatever slack is left, while a run too long to fit keeps its scroll and its leading-edge start.",
+  "releaseNotes": "The badge no longer reads Running over a finished run: ZTPf leaves a run group's ztpfRunning flag set after the run ends, so a Complete/Fail/Reviewing status now wins over the flag. The heartbeat pulses only the step whose status is Running (it used to fall back to the first unfinished step, and a stopped pulse left the previous step with a frozen thick ring). Every update repaints each step's status, ring colour and heartbeat from the newest read, and a slower older read can no longer overwrite a newer one. New Refresh button in the header re-reads the step statuses immediately and redraws the graph.",
   "development": true,
   "metadata": {
     "description": "Renders a Cytoscape.js node graph of a ZTP device's automation-step run-group (ztpf_device_automation_steps), ordered by step number ascending. Nodes are colored by live queueStatus (Added/Queued/Running/Complete/Failed) using FortiSOAR's own picklist colors, carry an icon by step type (FortiManager -> fmg, Playbook -> playbook, ...), and the currently-running step glows/blinks. Clicking a node opens its step record. While a run is queued (not yet running) the nodes are drag-to-reorder. Polls the step records for live updates.",

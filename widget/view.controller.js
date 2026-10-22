@@ -4,7 +4,7 @@
    Copyright end */
 // @ts-check
 // VIEW controller. Harness/SOAR resolves the name as `<name><ver>DevCtrl`
-// (ztpAutomationGraph1044DevCtrl); `widget bump` rewrites that suffix -- never
+// (ztpAutomationGraph1046DevCtrl); `widget bump` rewrites that suffix -- never
 // hand-edit it. See KNOWLEDGEBASE.md + plans/sorted-foraging-clarke.md.
 //
 // Mapping rules + the data model live in the typed module widgetAssets/js/
@@ -14,26 +14,32 @@
 // -> deep-link on tap. Field names confirmed live (memory ztp-device-automation-
 // steps-schema). The embedded device.ztpfArtifact.steps[] summary is STALE --
 // we always fetch canonical queueStatus separately (plan §3/§4/§6).
+//
+// What gets drawn (ztpGraph.selectView): steps staged on the device with no run
+// group and stepDone false ("Pending steps"); else the run group ztpfArtifact
+// names, whose RECORD supplies the badge -- ztpfRunning says running or not,
+// status names the rest.
 (function () {
   "use strict";
   angular
     .module("cybersponse")
-    .controller("ztpAutomationGraph1044DevCtrl", ztpAutomationGraph1044DevCtrl);
+    .controller("ztpAutomationGraph1046DevCtrl", ztpAutomationGraph1046DevCtrl);
 
-  ztpAutomationGraph1044DevCtrl.$inject = [
+  ztpAutomationGraph1046DevCtrl.$inject = [
     "$scope", "config", "$state", "FormEntityService",
-    "$http", "$window", "$timeout",
+    "$http", "$window", "$timeout", "$q",
   ];
 
   /** @param {object} $scope @param {object} config @param {object} $state
    *  @param {object} FormEntityService @param {object} $http
-   *  @param {object} $window @param {object} $timeout */
-  function ztpAutomationGraph1044DevCtrl($scope, config, $state, FormEntityService,
-                                        $http, $window, $timeout) {
+   *  @param {object} $window @param {object} $timeout @param {object} $q */
+  function ztpAutomationGraph1046DevCtrl($scope, config, $state, FormEntityService,
+                                        $http, $window, $timeout, $q) {
     var zg = $window.ztpGraph;
     var STEP_MODULE = "ztpf_device_automation_steps";
     var DEVICE_MODULE = "ztpf_devices";
     var DEVICE_TIMEOUT_MS = 5000;
+    var GROUP_TIMEOUT_MS = 5000;
     // Well past any real run history: 22 steps x many runs, and the filter runs
     // client-side. Kept finite so a runaway device cannot hang the panel.
     var STEP_PAGE = 500;
@@ -59,7 +65,9 @@
     var gw = Number($scope.config.graphWidth);
     $scope.graphMaxWidth = (gw > 0) ? Math.max(320, Math.min(4000, gw)) + "px" : "100%";
     $scope.state = "loading";   // loading|ready|empty|error
-    $scope.mode = "empty";      // empty|queued|running|completed
+    $scope.mode = "empty";      // a ztpGraph.GraphMode
+    $scope.statusLabel = "";    // badge text: the run group's status, or "Pending steps"
+    $scope.statusStyle = {};
     $scope.error = "";
     $scope.deviceName = "";
     $scope.runGroup = "";
@@ -92,6 +100,19 @@
     var deviceId = "";
     var deviceArtifact = null;
     var ztpfRunning = false;
+    // Each refresh() pass takes a number; a response is applied only if it
+    // belongs to the newest pass. The Refresh button can start a pass while a
+    // poll is still in flight, and the slower, OLDER response must not land last
+    // and repaint the graph with the statuses it read.
+    var refreshSeq = 0;
+    var forceRedraw = false;
+    // Set on $destroy. The platform can rebuild this widget while a poll is in
+    // flight (the record re-renders when a run group claims pending steps);
+    // the old controller's pass then resolved, found cy null, and built a new
+    // graph on the NEW widget's #ztp-cy -- and cytoscape destroys whatever
+    // instance a container already holds, so the live widget's next render
+    // hit a dead instance ("can't access property notify, t is null").
+    var torn = false;
 
     // Inline SVG icons (white glyph on transparent) -- no external asset files.
     function svgUri(svg) {
@@ -203,21 +224,25 @@
       return dev;
     }
 
-    // Re-read the device FROM THE BOX. FormEntityService hands back the record
-    // the PAGE loaded and never refetches it, so ztpfRunning stayed true for the
-    // life of the panel: a run that finished an hour ago still forced mode
-    // "running" (deriveGraphMode ORs the flag in), and the badge contradicted 22
-    // Complete steps sitting right under it. The steps come over HTTP every poll
-    // -- the flag that overrides them has to as well.
-    // Fire-and-forget: it updates the cached flag for the NEXT pass and never
-    // gates the render. Gating it (a $q.all over both requests) meant a slow or
-    // unreachable box stalled the GRAPH -- the steps are the payload, the device
-    // flag only a modifier, and an 8s upstream timeout blew the render budget
-    // and drew nothing at all. Bounded so a hung request can't pile up either.
-    function refreshDeviceFlag(id) {
-      $http.get("/api/3/" + DEVICE_MODULE + "/" + id, { timeout: DEVICE_TIMEOUT_MS })
+    // Re-read the device FROM THE BOX every pass. FormEntityService hands back
+    // the record the PAGE loaded and never refetches it, and the artifact is now
+    // what picks the run group -- a page-load copy would pin the graph to
+    // whatever group was current when the panel opened. Bounded, and a failure
+    // keeps the last known values rather than blanking the graph.
+    function fetchDevice(id) {
+      return $http.get("/api/3/" + DEVICE_MODULE + "/" + id, { timeout: DEVICE_TIMEOUT_MS })
         .then(function (resp) { adoptDevice((resp && resp.data) || null); })
         .catch(function () { /* keep the last known values */ });
+    }
+
+    // The run-group record: its ztpfRunning + status drive the badge. The copy
+    // embedded on each step carries ztpfRunning but only a bare IRI for status,
+    // so it is the fallback, not the source. Resolves null on any failure.
+    function fetchRunGroup(iri) {
+      if (!iri) return $q.when(null);
+      return $http.get(iri, { timeout: GROUP_TIMEOUT_MS })
+        .then(function (resp) { return (resp && resp.data) || null; })
+        .catch(function () { return null; });
     }
 
     // A device accumulates one step record per step PER RUN, and the run group is
@@ -247,6 +272,7 @@
 
     function schedulePoll(seconds) {
       cancelPoll();
+      if (torn) return;
       var ms = Math.max(2, Number(seconds) || 6) * 1000;
       // Raw setTimeout (not $timeout) so the harness render-state settle doesn't
       // chase the poll chain waiting for quiescence. refresh runs inside
@@ -259,40 +285,54 @@
 
     function refresh() {
       if (!deviceId) { $scope.state = "error"; $scope.error = "No device record."; return; }
-      // Re-read the device each pass: ztpfRunning flips and ztpfArtifact.ztfGroup
-      // is re-stamped when a new run starts, and the values captured in init()
-      // are from whenever the panel was opened.
-      refreshDeviceFlag(deviceId);
-      fetchSteps(deviceId).then(function (steps) {
-        var latest = zg.filterLatestRunGroup(steps, deviceArtifact);
-        $scope.mode = zg.deriveGraphMode(latest, ztpfRunning);
-        // Name the group we are actually DRAWING. Reading it off the artifact
-        // instead meant the header chip could disagree with the graph below it.
-        $scope.runGroup = (latest.length ? zg.runGroupName(latest[0]) : "") ||
-                          (deviceArtifact && deviceArtifact.ztfGroup) || "";
-        if (!latest.length) {
+      var seq = ++refreshSeq;
+      var stale = function () { return torn || seq !== refreshSeq; };
+      $scope.refreshing = true;
+      // Device and steps in parallel: the artifact (which names the run group)
+      // must be this pass's, not the last one's. fetchDevice never rejects.
+      $q.all([fetchDevice(deviceId), fetchSteps(deviceId)]).then(function (res) {
+        if (stale()) return null;
+        var steps = res[1];
+        var view = zg.selectView(steps, deviceArtifact);
+        if (view.kind === "pending") {
+          return { view: view, status: { mode: "pending", label: "Pending steps", color: "", running: false } };
+        }
+        return fetchRunGroup(zg.runGroupIri(deviceArtifact, view.steps)).then(function (group) {
+          var embedded = view.steps.length ? zg.runGroupOf(view.steps[0]) : null;
+          return { view: view, status: zg.groupStatus(group || embedded, view.steps, ztpfRunning) };
+        });
+      }).then(function (r) {
+        if (!r || stale()) return;
+        $scope.refreshing = false;
+        $scope.lastUpdated = new Date();
+        var view = r.view, st = r.status;
+        $scope.runGroup = view.groupName;
+        if (!view.steps.length) {
           $scope.state = "empty"; $scope.legend = [];
+          $scope.mode = "empty"; $scope.statusLabel = ""; $scope.statusStyle = {};
           schedulePoll($scope.config.idlePollSeconds);
           return;
         }
+        $scope.mode = st.mode;
+        $scope.statusLabel = st.label;
+        // The picklist's own colour when it has one (values and colours differ
+        // per box); otherwise the mode's CSS class colours the badge.
+        $scope.statusStyle = st.color
+          ? { background: st.color, color: zg.badgeTextColor(st.color) } : {};
         $scope.state = "ready";
-        $scope.legend = buildLegend(latest);
+        $scope.legend = buildLegend(view.steps);
         // Defer to the next digest so the ng-if="state==='ready'" container is
         // in the DOM before cytoscape reads its size.
-        $timeout(function () { renderGraph(latest, $scope.mode); });
-        // Keep polling while the run-group is non-terminal.
-        // "blocked" polls too: the run resumes the moment someone supplies the
-        // missing input, and the widget should notice without a page reload.
-        if ($scope.mode === "running" || $scope.mode === "queued" || $scope.mode === "blocked") {
-          schedulePoll($scope.config.pollSeconds);
-        } else {
-          // A finished run does NOT end the widget's life: the next ZTPf2 run
-          // creates a new run-group, and stopping here left the completed graph
-          // frozen on screen until someone reloaded the page. Keep a slower
-          // idle poll so the new group is picked up and rendered on its own.
-          schedulePoll($scope.config.idlePollSeconds);
-        }
+        $timeout(function () { renderGraph(view.steps, st.mode, !st.running); });
+        // Poll fast while the group runs, and while steps are pending (a run
+        // group is about to claim them). Otherwise a slower idle poll: the next
+        // run creates a new group, and stopping here froze the finished graph
+        // on screen until someone reloaded the page.
+        var live = st.running || st.mode === "pending" || st.mode === "new";
+        schedulePoll(live ? $scope.config.pollSeconds : $scope.config.idlePollSeconds);
       }).catch(function (err) {
+        if (stale()) return;
+        $scope.refreshing = false;
         $scope.state = "error";
         $scope.error = (err && err.status ? "HTTP " + err.status + ": " : "Failed to load steps: ") +
                        (err && err.statusText ? err.statusText : String(err));
@@ -300,8 +340,19 @@
       });
     }
 
+    // Force a re-read now (header Refresh button). Restarts the poll chain from
+    // this pass and redraws the graph from scratch, so nothing the previous
+    // render left on a node (a ring colour, a frozen pulse) can survive it.
+    $scope.refreshing = false;
+    $scope.lastUpdated = null;
+    $scope.refreshNow = function () {
+      cancelPoll();
+      forceRedraw = true;
+      refresh();
+    };
+
     function cytoscapeStyle(mode) {
-      var queued = mode === "queued";
+      var queued = mode === "queued" || mode === "pending";
       var dark = $scope.dark;
       // The chip fill is a fixed dark slate on both themes (status reads via the
       // colored ring, not the fill) so the WHITE icon always has contrast -- a
@@ -508,12 +559,13 @@
       box.style.maxWidth = "100%";
     }
 
-    function renderGraph(steps, mode, retries) {
+    function renderGraph(steps, mode, noCurrent, retries) {
+      if (torn) return;
       retries = retries || 0;
-      var els = zg.toElements(steps, { mode: mode, stepModule: STEP_MODULE });
+      var els = zg.toElements(steps, { mode: mode, stepModule: STEP_MODULE, noCurrent: !!noCurrent });
       var container = document.getElementById("ztp-cy");
       if (!container) {  // view not linked yet -- retry briefly
-        if (retries < 40) { $timeout(function () { renderGraph(steps, mode, retries + 1); }, 50); }
+        if (retries < 40) { $timeout(function () { renderGraph(steps, mode, noCurrent, retries + 1); }, 50); }
         return;
       }
       var C = $window.cytoscape;
@@ -523,6 +575,17 @@
       // unchanged (a status poll on the same run), we update node data IN PLACE
       // and skip re-layout/re-fit -- otherwise every poll re-fit nudged the zoom.
       var sig = orientation() + "|" + els.nodes.map(function (n) { return n.data.id; }).join(",");
+      if (forceRedraw) { lastLayoutSig = null; forceRedraw = false; }
+      syncSelectedStep(els);
+      // Our instance can die without us: cytoscape's constructor destroys the
+      // instance already registered on a container, and #ztp-cy is looked up
+      // by id. Drop a dead (or re-homed) instance and build a fresh one rather
+      // than drive it into a null renderer.
+      if (cy && (cy.destroyed() || cy.container() !== container)) {
+        stopCurrentPulse();
+        cy = null;
+        lastLayoutSig = null;
+      }
       try {
         if (!cy) {
           // Size the surface BEFORE cytoscape reads the container, so the first
@@ -545,32 +608,8 @@
           startCurrentPulse();
         } else if (sig === lastLayoutSig) {
           // Same run -- refresh status/label/color in place, preserve pan/zoom.
-          // BOTH data AND classes must be re-applied: status/color live in data
-          // (border-color: data(color)), but the "current" flag + status-*/mode
-          // classes live in the class list. Updating only data froze the pulse and
-          // class-keyed styling on whichever node was current at FIRST render, so a
-          // poll that advanced the run (step 1 Complete → step 2 Running) never
-          // moved the highlight. cy.node.classes(str) replaces the whole class set.
-          els.nodes.forEach(function (nd) {
-            var node = cy.getElementById(nd.data.id);
-            if (node && node.length) {
-              node.data(nd.data);
-              if (nd.classes != null) node.classes(nd.classes);
-            }
-          });
           cy.style().json(cytoscapeStyle(mode));
-          // Repaint the status ring explicitly, AFTER re-applying the stylesheet.
-          // The sheet maps border-color to data(color), but replacing a node's
-          // whole data object doesn't reliably re-run that mapper on the live
-          // cytoscape build -- the ring stayed frozen at the first-render color
-          // while the poll fetched new queueStatus. A direct per-element style
-          // (bypass) always repaints and out-ranks the mapper, so the ring tracks
-          // the live status.
-          els.nodes.forEach(function (nd) {
-            if (!nd.data.color) return;
-            var node = cy.getElementById(nd.data.id);
-            if (node && node.length) { node.style("border-color", nd.data.color); }
-          });
+          applyNodeState(els);
           startCurrentPulse();
         } else {
           // Topology changed (steps added/removed, or the orientation config
@@ -580,6 +619,7 @@
           sizeGraph(els.nodes.length);
           cy.json({ elements: els });
           cy.style().json(cytoscapeStyle(mode));
+          applyNodeState(els);
           if (cy.resize) cy.resize();
           cy.layout(layoutFor(els)).run();
           lastLayoutSig = sig;
@@ -588,6 +628,50 @@
       } catch (e) {
         $scope.state = "error";
         $scope.error = "Graph render failed: " + (e && (e.message || e));
+      }
+    }
+
+    // Make every node show exactly what this pass read: data, classes, ring
+    // colour and ring width. Runs on BOTH update paths (in place, and the
+    // topology-change cy.json), because each can leave something behind:
+    //  - data AND classes: status/color live in data (border-color: data(color))
+    //    but the "current" flag + status-* classes live in the class list.
+    //    Updating only data froze the pulse on whichever node was current at
+    //    FIRST render.
+    //  - ring colour as a per-element bypass: replacing a node's data does not
+    //    reliably re-run the data(color) mapper on this cytoscape build, so the
+    //    ring stayed on the first-render colour while the poll fetched a new
+    //    queueStatus. A bypass also survives cy.json(), so it must be re-set on
+    //    that path too or a node kept across a topology change keeps an OLD
+    //    colour.
+    //  - ring width: a stopped pulse animation leaves its last border-width as
+    //    a bypass, so the node that USED to be current kept a thick ring and
+    //    looked like the live step. Cleared here; startCurrentPulse re-animates
+    //    only the node that is current now.
+    function applyNodeState(els) {
+      els.nodes.forEach(function (nd) {
+        var node = cy.getElementById(nd.data.id);
+        if (!node || !node.length) return;
+        node.data(nd.data);
+        if (nd.classes != null) node.classes(nd.classes);
+        if (nd.data.color) node.style("border-color", nd.data.color);
+        node.removeStyle("border-width");
+      });
+    }
+
+    // An open step modal shows a copy taken when the node was tapped. Keep its
+    // status and colour in step with the graph behind it.
+    function syncSelectedStep(els) {
+      var sel = $scope.selectedStep;
+      if (!sel) return;
+      for (var i = 0; i < els.nodes.length; i++) {
+        var d = els.nodes[i].data;
+        if (d.recordId !== sel.recordId) continue;
+        sel.status = d.status || "unknown";
+        sel.color = d.color;
+        sel.duration = d.duration || "";
+        sel.error = d.error || "";
+        return;
       }
     }
 
@@ -689,9 +773,14 @@
     }
 
     var pulseAnims = [];
-    var pulseStopped = false;
+    // Generation, not a boolean: stop+start run back to back, so a shared
+    // "stopped" flag was already reset to false by the time an old loop's
+    // completion callback checked it, and that loop kept pulsing the node that
+    // USED to be current. Each loop now only continues while its own
+    // generation is the live one.
+    var pulseGen = 0;
     function stopCurrentPulse() {
-      pulseStopped = true;
+      pulseGen++;
       for (var i = 0; i < pulseAnims.length; i++) { try { pulseAnims[i].stop(); } catch (e) { /* noop */ } }
       pulseAnims = [];
     }
@@ -702,7 +791,7 @@
       // Disabled → the .current node keeps its static thicker ring (§node.current
       // style) but doesn't breathe.
       if ($scope.config.blinkCurrent === false) return;
-      pulseStopped = false;
+      var gen = pulseGen;
       // cytoscape's animation() has NO loop/alternate options (they're silently
       // ignored -- the earlier version played border 5→10 ONCE and froze). Drive a
       // real loop by chaining grow→shrink on each animation's completion promise.
@@ -711,10 +800,14 @@
       var LO = 5, HI = 12, DUR = 700, EASE = "ease-in-out-sine";
       cy.nodes(".current").forEach(function (n) {
         function step(toWidth, next) {
-          if (pulseStopped || !cy) return;
+          if (gen !== pulseGen || !cy) return;
           var a = n.animation({ style: { "border-width": toWidth }, duration: DUR, easing: EASE });
           pulseAnims.push(a);
-          a.play().promise("complete").then(function () { if (!pulseStopped) next(); });
+          a.play().promise("complete").then(function () {
+            var k = pulseAnims.indexOf(a);
+            if (k >= 0) pulseAnims.splice(k, 1);   // finished: don't hold it forever
+            if (gen === pulseGen) next();
+          });
         }
         var grow = function () { step(HI, shrink); };
         var shrink = function () { step(LO, grow); };
@@ -735,6 +828,7 @@
         status: d.status || "unknown",
         color: d.color,
         runGroup: d.runGroup || "",
+        duration: d.duration || "",
         error: d.error || "",
         recordId: d.recordId,
         url: "/modules/view-panel/" + STEP_MODULE + "/" + d.recordId,
@@ -751,10 +845,10 @@
     };
 
     function onDragFree() {
-      // Queued-only, LOCAL reorder (visual). Persisting the new step-number order
+      // Queued/pending-only, LOCAL reorder (visual). Persisting the new step-number order
       // is a mutating call -- OUT OF SCOPE per plan §8; captured here for a
       // future "Save order" action. Nothing is written to the box.
-      if ($scope.mode !== "queued" || !cy) return;
+      if (($scope.mode !== "queued" && $scope.mode !== "pending") || !cy) return;
       $scope.localOrder = cy.nodes().sort(function (a, b) {
         return a.position("x") - b.position("x");
       }).map(function (n) { return { id: n.data("recordId"), label: n.data("label") }; });
@@ -770,6 +864,7 @@
     }
 
     $scope.$on("$destroy", function () {
+      torn = true;
       cancelPoll();
       stopCurrentPulse();
       if (cy) { try { cy.destroy(); } catch (e) {} cy = null; }

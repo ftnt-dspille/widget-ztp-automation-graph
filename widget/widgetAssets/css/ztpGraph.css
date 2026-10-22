@@ -17,6 +17,11 @@
 .ztp-ag__mode--running { background: #0a84ff; }
 .ztp-ag__mode--completed { background: #48f209; color: #1f2933; }
 .ztp-ag__rungrp { font-size: 11px; color: #52606d; background: #f0f2f5; padding: 2px 8px; border-radius: 10px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ztp-ag__refresh { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 10px; border: 1px solid #cbd2d9; background: #fff; color: #3a4657; cursor: pointer; line-height: 16px; }
+.ztp-ag__refresh:hover { border-color: #9aa5b4; }
+.ztp-ag__refresh[disabled] { cursor: default; opacity: .7; }
+.ztp-ag__refresh-icon--spin { animation: ztp-ag-spin .8s linear infinite; }
+@keyframes ztp-ag-spin { to { transform: rotate(360deg); } }
 
 .ztp-ag__legend { display: flex; flex-wrap: wrap; gap: 12px; padding: 8px 2px; font-size: 11px; color: #52606d; }
 .ztp-ag__legend-item { display: inline-flex; align-items: center; gap: 5px; }
@@ -41,5 +46,6 @@
 .ztp-ag--dark .ztp-ag__legend,
 .ztp-ag--dark .ztp-ag__state { color: #9aa5b4; }
 .ztp-ag--dark .ztp-ag__rungrp { color: #c3cad6; background: #2b3648; }
+.ztp-ag--dark .ztp-ag__refresh { background: transparent; border-color: #3a4657; color: #c3cad6; }
 .ztp-ag--dark .ztp-ag__cy { background: #171e29; border-color: #2b3648; }
 .ztp-ag--dark .ztp-ag__hint { color: #7b8794; }

@@ -35,7 +35,11 @@ order is intrinsic. Do not split it back into separate files.
 
 ## Data model
 
-- Status field is `queueStatus` (not `ztpf_status`); the device's embedded
+- Status field is the step's `status` picklist; `queueStatus` is the queue
+  position and stays at Running after a step finishes, so it is read only when
+  `status` is absent. The run group's `ztpfRunning` flag is also left set after
+  a run ends, so a finished group status (Complete/Fail/...) wins over it. The
+  device's embedded
   `ztpfArtifact.steps[].ztpf_status` is stale — always fetch canonical step
   records via `GET /api/3/ztpf_device_automation_steps?ztpfDevices=<id>`.
 - Node icon is chosen from `triggerKey` (FortiManager, Playbook, ...).
